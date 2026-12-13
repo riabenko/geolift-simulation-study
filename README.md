@@ -118,7 +118,7 @@ Run `make help` to see all targets:
 |:---|:---|
 | `make env` | Install Python and R dependencies |
 | `make panels` | Generate synthetic panels |
-| `make run` | Run GeoLift, CausalPy, Google MM, CausalImpact on all panels |
+| `make run` | Run all tools on all panels |
 | `make metrics` | Compute aggregated metrics from results.jsonl |
 | `make tables` | Generate result tables (CSV + markdown) |
 | `make figures` | Generate article figures |
@@ -172,44 +172,10 @@ All tools are configured at 95% confidence for fair comparison. The following ch
 | MCMC seeding | Per-iteration seed (CausalPy, CausalImpact) | Bitwise reproducibility. Google MM is deterministic (OLS). GeoLift block conformal is deterministic. |
 | Convergence monitoring | CausalPy only (rhat/ESS gating) | Each tool is used according to its ecosystem's best practices. CausalImpact uses bsts defaults (niter=2000) without post-hoc convergence filtering. |
 
-## Scenario A5 and method variants
+## Notes on scenario A5 and the added tools
 
-**GeoLift via causewise.** GeoLift is run through
-[causewise](https://github.com/causewise/causewise) 3.0.1 (`e8155fd`), the
-continuation of the GeoLift package by its original author. The `GeoLift()`
-function and its arguments are unchanged, and augsynth's ASCM code is built in,
-so augsynth is no longer installed separately. The original study results used
-GeoLift `4d2afd4` with augsynth `65c5a6f`; causewise matches a newer augsynth,
-which can differ at about the 1e-6 level. Tool ids (`geolift`, `geolift_iid`,
-`geolift_jackknife`) are kept so results stay comparable.
-
-**Scenario A5 (20 vs 20).** A1 with 20 treated and 20 control geos; the treated
-geos are the 20 closest to the median baseline. A5 is appended after A4, so
-A1–A4 keep their seeds and regenerate byte-identically. With several treated
-geos every tool reports the per-geo, per-period ATT: CausalImpact models the
-average of the treated geos, and Google MM's group total is divided by the
-number of treated geos. Generate only A5 with `make panels SCENARIOS=A5`, and
-run it with `python src/python/run_tools.py --scenarios A5`.
-
-**GeoLift variants.** All run on causewise (pinned in `config/tools.yaml`), with
-the same model as `geolift` (Ridge ASCM, `alpha = 0.05`, `stat_test = "Total"`,
-no covariates), so the point estimate is identical and only the interval
-changes. Significance is "CI excludes 0".
-
-| Tool label | CI method |
-|---|---|
-| `geolift` | `method = "conformal"`, `conformal_type = "block"` (original study setting) |
-| `geolift_iid` | `method = "conformal"`, `conformal_type = "iid"` (GeoLift's default), seeded per iteration |
-| `geolift_jackknife` | `method = "jackknife+"` |
-
-The wrapper records GeoLift's silent switch from conformal to jackknife+ (when
-no grid value is accepted) as `ci_fallback_jackknife`.
-
-**synthdid.** `synthdid_estimate(Y, N0, T0)` with defaults; CI = ATT ± 1.96 ×
-placebo SE (`vcov(method = "placebo", replications = 100)`). Placebo SEs need
-more control geos than treated geos, so synthdid is n/a in A5.
-
-Run a subset of tools with, for example,
-`python src/python/run_tools.py --tools geolift_iid,geolift_jackknife,synthdid --workers 8`.
-`environment/install_packages.R` installs `synthdid`.
-
+- **causewise.** GeoLift runs through [causewise](https://github.com/causewise/causewise) 3.0.1 (`e8155fd`), GeoLift's continuation under a new name with augsynth built in. The original results used GeoLift `4d2afd4` with augsynth `65c5a6f`; the two differ at about the 1e-6 level.
+- **A5 seeds and ATT scale.** A5 is appended after A4, so A1–A4 regenerate byte-identically. With several treated geos, CausalImpact models the treated geos' average and Google MM divides its group total by the number of treated geos, so every tool reports a per-geo, per-period ATT.
+- **GeoLift variants** share the point estimate; only the interval differs. `geolift_iid` is seeded per iteration. When conformal finds no interval, GeoLift silently switches to jackknife+; the wrapper records this as `ci_fallback_jackknife`.
+- **synthdid** is n/a in A5: its placebo SE needs more control geos than treated geos.
+- **Subsets:** `make panels SCENARIOS=A5`; `python src/python/run_tools.py --tools geolift_iid,synthdid --scenarios A5 --workers 8`.
