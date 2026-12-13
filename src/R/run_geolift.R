@@ -1,17 +1,23 @@
 #!/usr/bin/env Rscript
-# GeoLift wrapper — Augmented SC with Ridge + conformal inference
+# GeoLift wrapper (causewise package) — Augmented SC with Ridge + conformal inference
 #
 # CLI interface:
 #   Rscript run_geolift.R --input panel.csv --output result.json \
 #     --locations "chicago,portland" --treatment_start 91 --treatment_end 105 \
-#     --alpha 0.05
+#     --alpha 0.05 [--method conformal|jackknife+] [--lib <R library dir>]
+#     [--seed N] [--conformal_type block|iid]
+#
+# Uses causewise (github.com/causewise/causewise), the continuation of the
+# GeoLift package by its original author: same functions and arguments, with
+# augsynth's ASCM code built in (no separate augsynth install).
+# --method defaults to "conformal" (block), the original study setting.
+# --method jackknife+ uses the jackknife+ interval of the ASCM fit.
+# --conformal_type defaults to "block" (study setting). It drives the
+#   conformal CI and, for every method, GeoLift's p-value.
+# --seed sets the RNG seed (matters for iid permutations;
+#   conformal block is deterministic).
 #
 # Communicates with Python via CSV input -> JSON output
-
-suppressPackageStartupMessages({
-  library(GeoLift)
-  library(jsonlite)
-})
 
 # ── Parse arguments ──────────────────────────────────────────
 args <- commandArgs(trailingOnly = TRUE)
@@ -30,6 +36,25 @@ locations_str <- parse_arg("--locations")
 treatment_start <- as.integer(parse_arg("--treatment_start", "91"))
 treatment_end <- as.integer(parse_arg("--treatment_end", "105"))
 alpha <- as.numeric(parse_arg("--alpha", "0.05"))
+ci_method <- parse_arg("--method", "conformal")
+conformal_type <- parse_arg("--conformal_type", "block")
+lib_dir <- parse_arg("--lib")
+seed <- parse_arg("--seed")
+
+suppressPackageStartupMessages({
+  if (!is.null(lib_dir)) {
+    library(causewise, lib.loc = lib_dir)
+  } else {
+    library(causewise)
+  }
+  library(jsonlite)
+})
+
+if (!ci_method %in% c("conformal", "jackknife+")) {
+  cat("Error: --method must be conformal or jackknife+\n")
+  quit(status = 1)
+}
+if (!is.null(seed)) set.seed(as.integer(seed))
 
 if (is.null(input_file) || is.null(output_file) || is.null(locations_str)) {
   cat("Usage: Rscript run_geolift.R --input <csv> --output <json> --locations <comma-separated>\n")
@@ -61,8 +86,10 @@ result_json <- tryCatch({
     format = "yyyy-mm-dd"
   )
 
-  # Run GeoLift with conformal CIs enabled
-  gl_result <- GeoLift(
+  # Run GeoLift with CIs enabled. Capture GeoLift's message when conformal
+  # finds no usable interval and silently switches to jackknife+.
+  ci_fallback <- FALSE
+  gl_result <- withCallingHandlers(GeoLift(
     Y_id = "Y",
     data = geo_data,
     locations = locations,
@@ -71,10 +98,15 @@ result_json <- tryCatch({
     alpha = alpha,
     model = "Ridge",
     ConfidenceIntervals = TRUE,
-    method = "conformal",
-    conformal_type = "block",
+    method = ci_method,
+    conformal_type = conformal_type,
     stat_test = "Total"
-  )
+  ), message = function(m) {
+    if (grepl("Conformal method of Confidence Interval calculation unsuccessful",
+              conditionMessage(m), fixed = TRUE)) {
+      ci_fallback <<- TRUE
+    }
+  })
 
   elapsed <- (proc.time() - start_time)["elapsed"]
 
@@ -129,7 +161,13 @@ result_json <- tryCatch({
     l2_imbalance = gl_result$summary$l2_imbalance,
     scaled_l2_imbalance = gl_result$summary$scaled_l2_imbalance,
     pct_lift = pct_lift,
-    avg_counterfactual = avg_cf
+    avg_counterfactual = avg_cf,
+    ci_method = ci_method,
+    conformal_type = conformal_type,
+    ci_fallback_jackknife = ci_fallback,
+    package = "causewise",
+    package_version = as.character(packageVersion("causewise")),
+    package_lib = find.package("causewise")
   )
 
   list(

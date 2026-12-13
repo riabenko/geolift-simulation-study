@@ -26,15 +26,16 @@ TOOL_COLORS = {
 TOOL_LABELS = {
     "causalpy_y_hat": "CausalPy (y_hat)",
     "google_mm": "Google MM",
-    "geolift": "Meta GeoLift",
+    "geolift": "GeoLift/causewise",
     "causalimpact": "CausalImpact",
 }
-SCENARIO_ORDER = ["A4", "A3", "A2", "A1"]
+SCENARIO_ORDER = ["A5", "A4", "A3", "A2", "A1"]
 SCENARIO_LABELS = {
     "A1": "A1: Textbook",
     "A2": "A2: Outlier (5x)",
     "A3": "A3: Small Donor Pool",
     "A4": "A4: Short Pre-Treatment",
+    "A5": "A5: 20 Treated vs 20 Control",
 }
 
 
@@ -66,6 +67,9 @@ def _make_forest_figure(
     col_titles = ["7.5% Effect", "Null (0%)"]
     true_values = {"effect": 7.5, "null": 0.0}
 
+    # Only plot scenarios that have results (e.g. A5 before it has been run)
+    scenario_order = [s for s in SCENARIO_ORDER if s in set(raw["scenario"])]
+
     n_tools = len(tool_order)
     group_size = n_tools
     group_gap = 1.5
@@ -83,7 +87,7 @@ def _make_forest_figure(
         ci_lows = []
         ci_highs = []
 
-        for i, scenario in enumerate(SCENARIO_ORDER):
+        for i, scenario in enumerate(scenario_order):
             base_y = i * (group_size + group_gap)
             for j, tool in enumerate(tool_order):
                 y = base_y + j
@@ -133,13 +137,16 @@ def _make_forest_figure(
             x=true_val, color="black", linestyle="--",
             linewidth=1.2, alpha=0.6, zorder=1,
         )
+        # Label just above the plot area (x in data units, y in axes units),
+        # with the column title padded above it so the two don't overlap.
         ax.text(
-            true_val, y_positions[-1] + 1.8, f"True: {true_val:.1f}%",
+            true_val, 1.005, f"True: {true_val:.1f}%",
+            transform=ax.get_xaxis_transform(),
             ha="center", va="bottom", fontsize=9, color="black", alpha=0.7,
         )
 
         # Scenario separators and labels
-        for i, scenario in enumerate(SCENARIO_ORDER):
+        for i, scenario in enumerate(scenario_order):
             base_y = i * (group_size + group_gap)
 
             if i > 0:
@@ -152,7 +159,7 @@ def _make_forest_figure(
 
         # Scenario bracket labels on the left
         if col == 0:
-            for i, scenario in enumerate(SCENARIO_ORDER):
+            for i, scenario in enumerate(scenario_order):
                 base_y = i * (group_size + group_gap)
                 mid_y = base_y + (group_size - 1) / 2
                 ax.annotate(
@@ -166,7 +173,7 @@ def _make_forest_figure(
                 )
 
         ax.set_xlabel("ATT (%)", fontsize=11)
-        ax.set_title(col_titles[col], fontsize=13, fontweight="bold")
+        ax.set_title(col_titles[col], fontsize=13, fontweight="bold", pad=18)
         ax.tick_params(axis="y", length=0)
         ax.grid(axis="x", alpha=0.2)
         ax.invert_yaxis()

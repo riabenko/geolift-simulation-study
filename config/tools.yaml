@@ -36,10 +36,13 @@ google_mm:
   use_cooldown: false
 
 geolift:
-  version: "2.7.5"
-  commit: "4d2afd4"      # facebookincubator/GeoLift (GitHub)
-  dependencies:
-    augsynth: "65c5a6f"   # ebenmichael/augsynth (GitHub)
+  # causewise is GeoLift continued under a new name by its original author:
+  # same GeoLift() function and arguments, with augsynth's ASCM code built in.
+  # (Earlier study results used GeoLift 2.7.5 @ 4d2afd4 + augsynth @ 65c5a6f;
+  # causewise matches newer augsynth, which can differ at the 1e-6 level.)
+  package: "causewise"
+  version: "3.0.1"
+  commit: "e8155fd"      # causewise/causewise (GitHub)
   method: "Augmented SC (Ridge + conformal)"
   alpha: 0.05  # -> 95% confidence
   call_via: "subprocess"
@@ -56,3 +59,54 @@ causalimpact:
     niter: 2000              # MCMC iterations (total, including 10% burn-in → 1800 effective draws)
   call_via: "subprocess"
   script: "src/R/run_causalimpact.R"
+
+geolift_jackknife:
+  # Same model as `geolift` (Ridge ASCM, alpha 0.05, stat_test Total, no
+  # covariates, other arguments at defaults); CIs from jackknife+ instead of
+  # block conformal. Runs on causewise, like `geolift` (no r_lib needed).
+  # Significance = CI excludes 0 (the jackknife+ CI itself is deterministic).
+  package: "causewise"
+  version: "3.0.1"
+  commit: "e8155fd"
+  method: "Augmented SC (Ridge + jackknife+)"
+  ci_method: "jackknife+"
+  # conformal_type only affects GeoLift's p-value here (not the CI, not
+  # significance). Kept at the study's "block": GeoLift's default "iid"
+  # doubles the runtime for an unused number.
+  conformal_type: "block"
+  alpha: 0.05
+  seed: "iteration"       # iid permutations for the p-value are random
+  call_via: "subprocess"
+  script: "src/R/run_geolift.R"
+
+geolift_iid:
+  # Same model as `geolift` (Ridge ASCM, alpha 0.05, stat_test Total, no
+  # covariates, other arguments at defaults) with conformal CIs, but
+  # conformal_type = "iid" (GeoLift's default) instead of "block".
+  # iid permutations are random, so each panel is seeded with its iteration.
+  # causewise, like `geolift`. Significance = CI excludes 0.
+  package: "causewise"
+  version: "3.0.1"
+  commit: "e8155fd"
+  method: "Augmented SC (Ridge + iid conformal)"
+  ci_method: "conformal"
+  conformal_type: "iid"
+  alpha: 0.05
+  seed: "iteration"
+  call_via: "subprocess"
+  script: "src/R/run_geolift.R"
+
+synthdid:
+  # Synthetic difference-in-differences (Arkhangelsky et al. 2021).
+  version: "0.0.9"
+  commit: "70c1ce3"      # synth-inference/synthdid (GitHub; not on CRAN)
+  method: "Synthetic DiD (placebo SE)"
+  # Placebo SEs need more control geos than treated geos, so synthdid
+  # returns an error (reported as n/a) in A5 (20 treated vs 20 control).
+  alpha: 0.05            # CI = ATT +/- 1.96 * placebo SE
+  seed: "iteration"
+  call_via: "subprocess"
+  script: "src/R/run_synthdid.R"
+  # Optional: r_lib: "<dir>" to load synthdid from a separate R library.
+  extra_args:
+    replications: 100    # placebo replications (package default is 200; halved for runtime)

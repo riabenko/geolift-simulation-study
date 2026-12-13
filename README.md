@@ -13,8 +13,9 @@ geolift-study/
 ├── src/
 │   ├── R/
 │   │   ├── generate_panels.R          # Parameterized DGP panel generation
-│   │   ├── run_geolift.R             # GeoLift wrapper (augmented SC + conformal)
-│   │   └── run_causalimpact.R        # CausalImpact wrapper (BSTS)
+│   │   ├── run_geolift.R             # GeoLift wrapper via causewise (augmented SC + conformal / jackknife+)
+│   │   ├── run_causalimpact.R        # CausalImpact wrapper (BSTS)
+│   │   └── run_synthdid.R            # synthdid wrapper (synthetic DiD, placebo SE)
 │   └── python/
 │       ├── run_tools.py               # Pipeline orchestration (all tools)
 │       ├── run_causalpy.py            # CausalPy wrapper (Bayesian SC)
@@ -50,18 +51,19 @@ geolift-study/
 | Script | Purpose |
 |--------|---------|
 | `src/R/generate_panels.R` | Parameterized DGP — generates synthetic geo-level panels with shared trend, AR(1) noise, weekly seasonality, and log-normal baselines. Outputs parquet files per scenario/effect/iteration. |
-| `src/python/run_tools.py` | Pipeline orchestrator — loops over all panels, runs all 4 tools concurrently, writes results to JSONL with crash recovery. |
+| `src/python/run_tools.py` | Pipeline orchestrator — loops over all panels, runs all tools concurrently (CausalPy, Google MM, the three GeoLift variants, CausalImpact, synthdid; `--tools` picks a subset), writes results to JSONL with crash recovery. |
 | `src/python/run_causalpy.py` | CausalPy wrapper — Bayesian SC with Dirichlet prior, convergence monitoring (rhat/ESS), retry logic. Extracts posterior predictive (y_hat). |
 | `src/python/run_google_mm.py` | Google Matched Markets wrapper — TBR regression via `matched_markets` package. Deterministic (OLS). |
-| `src/R/run_geolift.R` | GeoLift wrapper — Augmented SC (Ridge) with block conformal inference. Called as R subprocess. |
+| `src/R/run_geolift.R` | GeoLift wrapper — Augmented SC (Ridge) via the causewise package; block conformal by default, iid conformal or jackknife+ via `--method` / `--conformal_type`. Called as R subprocess. |
 | `src/R/run_causalimpact.R` | CausalImpact wrapper — BSTS (local level + spike-and-slab). Called as R subprocess. |
+| `src/R/run_synthdid.R` | synthdid wrapper — synthetic difference-in-differences with a placebo-SE interval. Called as R subprocess. |
 | `src/python/compute_att.py` | ATT normalization — computes true ATT from DGP counterfactuals, checks coverage on level-scale CIs. |
 | `src/python/data_converters.py` | Format converters — transforms canonical long-format panels to CausalPy (wide), Google MM (TBR), and GeoLift (location/date/Y) formats. |
 | `analysis/compute_metrics.py` | Aggregates raw JSONL results into per-cell metrics: ATT, bias, coverage, FNR, FPR, CI width. |
 | `analysis/generate_tables.py` | Generates markdown and CSV result tables per scenario from aggregated metrics. |
 | `analysis/plot_forest.py` | ATT forest plot — article figure showing point estimates and CIs across tools and scenarios. |
 | `analysis/plot_ci_gallery.py` | CI gallery — article figure showing credible/confidence interval bands for sampled iterations. |
-| `analysis/smoke_test.py` | End-to-end validation — checks that all tools produced results, all artifacts exist, no 100% null outputs. |
+| `analysis/smoke_test.py` | End-to-end validation — checks that every tool produced non-null results in every scenario (except expected n/a cells such as synthdid in A5) and that all artifacts exist. |
 | `analysis/eval_against_golden.py` | Compares current metrics against a golden reference for regression detection. |
 
 ### How the pipeline works
@@ -116,7 +118,7 @@ Run `make help` to see all targets:
 |:---|:---|
 | `make env` | Install Python and R dependencies |
 | `make panels` | Generate synthetic panels |
-| `make run` | Run GeoLift, CausalPy, Google MM, CausalImpact on all panels |
+| `make run` | Run all tools on all panels |
 | `make metrics` | Compute aggregated metrics from results.jsonl |
 | `make tables` | Generate result tables (CSV + markdown) |
 | `make figures` | Generate article figures |
@@ -134,6 +136,7 @@ Run `make help` to see all targets:
 | A2 | Outlier (5x) | Treated geo inflated 5x — convex hull violation |
 | A3 | Small donor pool | 10 total geos (1 treated + 9 controls) — sparse pool |
 | A4 | Short pre-treatment | 30 pre-treatment days instead of 90 — data scarcity |
+| A5 | 20 vs 20 | A1 with 20 treated + 20 control geos (treated = the 20 geos closest to the median) — multi-geo test |
 
 Each scenario is run under two effect conditions: *null* (0%, for false positive rate calibration) and *effect* (7.5% lift, for power and bias assessment).
 
@@ -141,10 +144,13 @@ Each scenario is run under two effect conditions: *null* (0%, for false positive
 
 | Tool | Method | Implementation |
 |------|--------|----------------|
-| Meta GeoLift | Augmented Synthetic Control (Ridge + conformal inference) | R package via subprocess |
+| Meta GeoLift (causewise) | Augmented Synthetic Control (Ridge + conformal inference) | R package `causewise` via subprocess |
 | CausalPy | Bayesian Synthetic Control (Dirichlet-weighted) | Python, PyMC backend |
 | Google Matched Markets | Time-Based Regression (TBR) | Python package |
 | Google CausalImpact | BSTS (local level + spike-and-slab regression) | R package via subprocess |
+| Meta GeoLift (jackknife+) | Same as Meta GeoLift, CI from `method = "jackknife+"` | R package via subprocess |
+| Meta GeoLift (iid conformal) | Same as Meta GeoLift, `conformal_type = "iid"` (GeoLift default) | R package via subprocess |
+| synthdid | Synthetic difference-in-differences, placebo SE (100 replications) | R package (GitHub) via subprocess |
 
 All tools are configured at 95% confidence for fair comparison. See `config/tools.yaml` for full configuration details.
 
@@ -165,3 +171,11 @@ All tools are configured at 95% confidence for fair comparison. The following ch
 | Conformal inference | Block permutations (GeoLift) | Deterministic; preserves temporal dependence from AR(1) DGP. |
 | MCMC seeding | Per-iteration seed (CausalPy, CausalImpact) | Bitwise reproducibility. Google MM is deterministic (OLS). GeoLift block conformal is deterministic. |
 | Convergence monitoring | CausalPy only (rhat/ESS gating) | Each tool is used according to its ecosystem's best practices. CausalImpact uses bsts defaults (niter=2000) without post-hoc convergence filtering. |
+
+## Notes on scenario A5 and the added tools
+
+- **causewise.** GeoLift runs through [causewise](https://github.com/causewise/causewise) 3.0.1 (`e8155fd`), GeoLift's continuation under a new name with augsynth built in. The original results used GeoLift `4d2afd4` with augsynth `65c5a6f`; the two differ at about the 1e-6 level.
+- **A5 seeds and ATT scale.** A5 is appended after A4, so A1–A4 regenerate byte-identically. With several treated geos, CausalImpact models the treated geos' average and Google MM divides its group total by the number of treated geos, so every tool reports a per-geo, per-period ATT.
+- **GeoLift variants** share the point estimate; only the interval differs. `geolift_iid` is seeded per iteration. When conformal finds no interval, GeoLift silently switches to jackknife+; the wrapper records this as `ci_fallback_jackknife`.
+- **synthdid** is n/a in A5: its placebo SE needs more control geos than treated geos.
+- **Subsets:** `make panels SCENARIOS=A5`; `python src/python/run_tools.py --tools geolift_iid,synthdid --scenarios A5 --workers 8`.
