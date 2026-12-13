@@ -13,8 +13,9 @@ geolift-study/
 ├── src/
 │   ├── R/
 │   │   ├── generate_panels.R          # Parameterized DGP panel generation
-│   │   ├── run_geolift.R             # GeoLift wrapper via causewise (augmented SC + conformal)
-│   │   └── run_causalimpact.R        # CausalImpact wrapper (BSTS)
+│   │   ├── run_geolift.R             # GeoLift wrapper via causewise (augmented SC + conformal / jackknife+)
+│   │   ├── run_causalimpact.R        # CausalImpact wrapper (BSTS)
+│   │   └── run_synthdid.R            # synthdid wrapper (synthetic DiD, placebo SE)
 │   └── python/
 │       ├── run_tools.py               # Pipeline orchestration (all tools)
 │       ├── run_causalpy.py            # CausalPy wrapper (Bayesian SC)
@@ -50,18 +51,19 @@ geolift-study/
 | Script | Purpose |
 |--------|---------|
 | `src/R/generate_panels.R` | Parameterized DGP — generates synthetic geo-level panels with shared trend, AR(1) noise, weekly seasonality, and log-normal baselines. Outputs parquet files per scenario/effect/iteration. |
-| `src/python/run_tools.py` | Pipeline orchestrator — loops over all panels, runs all 4 tools concurrently, writes results to JSONL with crash recovery. |
+| `src/python/run_tools.py` | Pipeline orchestrator — loops over all panels, runs all tools concurrently (CausalPy, Google MM, the three GeoLift variants, CausalImpact, synthdid; `--tools` picks a subset), writes results to JSONL with crash recovery. |
 | `src/python/run_causalpy.py` | CausalPy wrapper — Bayesian SC with Dirichlet prior, convergence monitoring (rhat/ESS), retry logic. Extracts posterior predictive (y_hat). |
 | `src/python/run_google_mm.py` | Google Matched Markets wrapper — TBR regression via `matched_markets` package. Deterministic (OLS). |
-| `src/R/run_geolift.R` | GeoLift wrapper — Augmented SC (Ridge) with block conformal inference, via the causewise package. Called as R subprocess. |
+| `src/R/run_geolift.R` | GeoLift wrapper — Augmented SC (Ridge) via the causewise package; block conformal by default, iid conformal or jackknife+ via `--method` / `--conformal_type`. Called as R subprocess. |
 | `src/R/run_causalimpact.R` | CausalImpact wrapper — BSTS (local level + spike-and-slab). Called as R subprocess. |
+| `src/R/run_synthdid.R` | synthdid wrapper — synthetic difference-in-differences with a placebo-SE interval. Called as R subprocess. |
 | `src/python/compute_att.py` | ATT normalization — computes true ATT from DGP counterfactuals, checks coverage on level-scale CIs. |
 | `src/python/data_converters.py` | Format converters — transforms canonical long-format panels to CausalPy (wide), Google MM (TBR), and GeoLift (location/date/Y) formats. |
 | `analysis/compute_metrics.py` | Aggregates raw JSONL results into per-cell metrics: ATT, bias, coverage, FNR, FPR, CI width. |
 | `analysis/generate_tables.py` | Generates markdown and CSV result tables per scenario from aggregated metrics. |
 | `analysis/plot_forest.py` | ATT forest plot — article figure showing point estimates and CIs across tools and scenarios. |
 | `analysis/plot_ci_gallery.py` | CI gallery — article figure showing credible/confidence interval bands for sampled iterations. |
-| `analysis/smoke_test.py` | End-to-end validation — checks that all tools produced results, all artifacts exist, no 100% null outputs. |
+| `analysis/smoke_test.py` | End-to-end validation — checks that every tool produced non-null results in every scenario (except expected n/a cells such as synthdid in A5) and that all artifacts exist. |
 | `analysis/eval_against_golden.py` | Compares current metrics against a golden reference for regression detection. |
 
 ### How the pipeline works
