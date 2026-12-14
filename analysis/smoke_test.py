@@ -21,14 +21,14 @@ from src.python.data_converters import (
 
 EXPECTED_TOOL_LABELS = {
     "causalpy_y_hat", "google_mm", "geolift", "geolift_jackknife", "geolift_iid",
-    "synthdid",
+    "geolift_block_placebo", "synthdid",
     "causalimpact",
 }
 EXPECTED_SCENARIOS = ["A1", "A2", "A3", "A4", "A5"]
 # (scenario, tool) pairs where the tool cannot run and all-null results are
 # expected: synthdid's placebo SE needs more control than treated geos (A5 is
-# 20 vs 20). Keep in sync with NOT_APPLICABLE in generate_tables.py.
-EXPECTED_NOT_APPLICABLE = {("A5", "synthdid")}
+# 20 vs 20); block placebo needs 3+ test-length pre-period stretches (A4 has 2). Keep in sync with NOT_APPLICABLE in generate_tables.py.
+EXPECTED_NOT_APPLICABLE = {("A5", "synthdid"), ("A4", "geolift_block_placebo")}
 EXPECTED_FIGURES = ["att_forest_plot.png", "att_forest_plot_no_causalpy.png", "ci_gallery.png"]
 
 

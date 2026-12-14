@@ -15,7 +15,8 @@ geolift-study/
 │   │   ├── generate_panels.R          # Parameterized DGP panel generation
 │   │   ├── run_geolift.R             # GeoLift wrapper via causewise (augmented SC + conformal / jackknife+)
 │   │   ├── run_causalimpact.R        # CausalImpact wrapper (BSTS)
-│   │   └── run_synthdid.R            # synthdid wrapper (synthetic DiD, placebo SE)
+│   │   ├── run_synthdid.R            # synthdid wrapper (synthetic DiD, placebo SE)
+│   │   └── run_block_placebo.R       # GeoLift fit with a block placebo interval
 │   └── python/
 │       ├── run_tools.py               # Pipeline orchestration (all tools)
 │       ├── run_causalpy.py            # CausalPy wrapper (Bayesian SC)
@@ -57,6 +58,7 @@ geolift-study/
 | `src/R/run_geolift.R` | GeoLift wrapper — Augmented SC (Ridge) via the causewise package; block conformal by default, iid conformal or jackknife+ via `--method` / `--conformal_type`. Called as R subprocess. |
 | `src/R/run_causalimpact.R` | CausalImpact wrapper — BSTS (local level + spike-and-slab). Called as R subprocess. |
 | `src/R/run_synthdid.R` | synthdid wrapper — synthetic difference-in-differences with a placebo-SE interval. Called as R subprocess. |
+| `src/R/run_block_placebo.R` | Block placebo wrapper — GeoLift's ASCM fit (via causewise) with an interval from held-out pre-period blocks. Called as R subprocess. |
 | `src/python/compute_att.py` | ATT normalization — computes true ATT from DGP counterfactuals, checks coverage on level-scale CIs. |
 | `src/python/data_converters.py` | Format converters — transforms canonical long-format panels to CausalPy (wide), Google MM (TBR), and GeoLift (location/date/Y) formats. |
 | `analysis/compute_metrics.py` | Aggregates raw JSONL results into per-cell metrics: ATT, bias, coverage, FNR, FPR, CI width. |
@@ -151,6 +153,7 @@ Each scenario is run under two effect conditions: *null* (0%, for false positive
 | Meta GeoLift (jackknife+) | Same as Meta GeoLift, CI from `method = "jackknife+"` | R package via subprocess |
 | Meta GeoLift (iid conformal) | Same as Meta GeoLift, `conformal_type = "iid"` (GeoLift default) | R package via subprocess |
 | synthdid | Synthetic difference-in-differences, placebo SE (100 replications) | R package (GitHub) via subprocess |
+| Meta GeoLift (block placebo) | Same fit as Meta GeoLift; CI = ATT ± t(df) × RMS of placebo effects from held-out pre-period blocks | R (causewise) via subprocess |
 
 All tools are configured at 95% confidence for fair comparison. See `config/tools.yaml` for full configuration details.
 
@@ -178,4 +181,5 @@ All tools are configured at 95% confidence for fair comparison. The following ch
 - **A5 seeds and ATT scale.** A5 is appended after A4, so A1–A4 regenerate byte-identically. With several treated geos, CausalImpact models the treated geos' average and Google MM divides its group total by the number of treated geos, so every tool reports a per-geo, per-period ATT.
 - **GeoLift variants** share the point estimate; only the interval differs. `geolift_iid` is seeded per iteration. When conformal finds no interval, GeoLift silently switches to jackknife+; the wrapper records this as `ci_fallback_jackknife`.
 - **synthdid** is n/a in A5: its placebo SE needs more control geos than treated geos.
+- **Block placebo** refits GeoLift's model with each test-length block of the pre-period held out; df = floor(pre days / test days) − 1. It needs df ≥ 2, so it is n/a in A4 (30 pre days, 15 test days).
 - **Subsets:** `make panels SCENARIOS=A5`; `python src/python/run_tools.py --tools geolift_iid,synthdid --scenarios A5 --workers 8`.

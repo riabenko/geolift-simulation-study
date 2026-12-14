@@ -14,7 +14,7 @@ import pandas as pd
 
 TOOL_ORDER = [
     "causalpy_y_hat", "google_mm", "geolift", "geolift_jackknife", "geolift_iid",
-    "synthdid",
+    "geolift_block_placebo", "synthdid",
     "causalimpact",
 ]
 TOOL_LABELS = {
@@ -23,6 +23,7 @@ TOOL_LABELS = {
     "geolift": "GeoLift/causewise (block conformal)",
     "geolift_jackknife": "GeoLift/causewise (jackknife+)",
     "geolift_iid": "GeoLift/causewise (iid conformal)",
+    "geolift_block_placebo": "GeoLift/causewise (block placebo)",
     "synthdid": "synthdid (placebo)",
     "causalimpact": "CausalImpact",
 }
@@ -31,6 +32,8 @@ TOOL_LABELS = {
 NOT_APPLICABLE = {
     # Placebo SEs need more control than treated geos; A5 has 20 vs 20.
     ("A5", "synthdid"): "n/a (needs more controls than treated)",
+    # Block placebo needs 3+ test-length stretches of pre-period; A4 has 2.
+    ("A4", "geolift_block_placebo"): "n/a (pre-period too short)",
 }
 
 SCENARIO_NAMES = {
@@ -64,7 +67,12 @@ def build_scenario_table(
         eff_row = effect[effect["tool_label"] == tool]
         null_row = null[null["tool_label"] == tool]
 
-        if len(eff_row) == 0:
+        # No rows, or rows with no successful fits (e.g. every run errored
+        # because the tool cannot run in this scenario), count as missing.
+        no_results = len(eff_row) == 0 or (
+            "n_valid" in eff_row.columns and int(eff_row["n_valid"].iloc[0]) == 0
+        )
+        if no_results:
             na_note = NOT_APPLICABLE.get((scenario, tool))
             blank = "n/a" if na_note else "—"
             rows.append({

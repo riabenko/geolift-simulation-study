@@ -6,7 +6,7 @@ Usage: python src/python/run_tools.py [--tools geolift_iid,...] [--workers N]
                                        [--panels-dir panels]
 
   --tools       comma-separated subset of: causalpy, google_mm, geolift,
-                geolift_jackknife, geolift_iid,
+                geolift_jackknife, geolift_iid, geolift_block_placebo,
                 causalimpact, synthdid (default: all)
   --workers     panels processed in parallel (default 1). Useful when only
                 the R-subprocess tools run.
@@ -55,8 +55,10 @@ from src.python.data_converters import (
 GEOLIFT_VARIANTS = ["geolift_jackknife", "geolift_iid"]
 
 # Other R synthetic-control tools, each with a wrapper script and a section in
-# config/tools.yaml (script, alpha, r_lib, extra_args).
-R_SC_TOOLS = ["synthdid"]
+# config/tools.yaml (script, alpha, r_lib, extra_args). geolift_block_placebo
+# reuses GeoLift's ASCM fit (via causewise) with a block placebo interval; it
+# takes the long panel like synthdid, so it runs through the same wrapper.
+R_SC_TOOLS = ["synthdid", "geolift_block_placebo"]
 
 ALL_TOOLS = [
     "causalpy", "google_mm", "geolift", *GEOLIFT_VARIANTS, "causalimpact",

@@ -110,3 +110,18 @@ synthdid:
   # Optional: r_lib: "<dir>" to load synthdid from a separate R library.
   extra_args:
     replications: 100    # placebo replications (package default is 200; halved for runtime)
+
+geolift_block_placebo:
+  # Same ASCM fit as `geolift` (Ridge, scm = TRUE, fixedeff = TRUE, via the
+  # augsynth code in causewise), so the point estimate matches GeoLift's.
+  # Interval: hold out each test-length block of the pre-period, refit, and
+  # record the mean placebo effect e_s; CI = ATT +/- qt(1 - alpha/2, df) *
+  # RMS(e), df = floor(pre_days / L) - 1. Needs df >= 2, so A4 (30 pre days,
+  # L = 15) is n/a. Deterministic. Significance = CI excludes 0.
+  package: "causewise"
+  version: "3.0.1"
+  commit: "e8155fd"
+  method: "Augmented SC (Ridge + block placebo, t x RMS)"
+  alpha: 0.05
+  call_via: "subprocess"
+  script: "src/R/run_block_placebo.R"
