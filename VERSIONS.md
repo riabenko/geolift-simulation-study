@@ -42,4 +42,4 @@ See `requirements.txt` for the full frozen dependency list (88 packages).
 | BoomSpikeSlab | Spike-and-slab prior for bsts |
 | zoo | Time series indexing for CausalImpact |
 
-R package versions are printed during `make env` — check install output for exact versions.
+R package versions are printed by `environment/install_packages.R` — check install output for exact versions.

@@ -119,6 +119,15 @@ output_base  <- parse_cli("--output_base", "panels")
 only_scenarios <- parse_cli("--scenarios", "")
 # Optional lift for the "effect" panels, e.g. --effect 0.05 (default 0.075).
 effect_sizes[2] <- as.numeric(parse_cli("--effect", effect_sizes[2]))
+# Optional subset of the conditions, --effect_labels null or effect (default: both).
+only_labels <- trimws(strsplit(parse_cli("--effect_labels", paste(effect_labels, collapse = ",")), ",")[[1]])
+stopifnot(length(only_labels) > 0, all(only_labels %in% effect_labels))
+effect_sizes <- effect_sizes[effect_labels %in% only_labels]
+effect_labels <- effect_labels[effect_labels %in% only_labels]
+# --skip_existing keeps panels that are already on disk and adds the missing
+# ones. Each panel's seed depends only on its scenario and iteration, so a
+# later run with more iterations extends an earlier one.
+skip_existing <- "--skip_existing" %in% cli_args
 
 # ── Helper Functions ────────────────────────────────────────────────
 
@@ -305,7 +314,10 @@ save_panel <- function(df, scenario_id, effect_label, iteration,
   fname <- sprintf("panel_%04d.parquet", iteration)
   fpath <- file.path(out_dir, fname)
 
-  write_parquet(df, fpath)
+  # Write, then rename, so an interrupted run leaves no truncated panel
+  tmp <- file.path(out_dir, paste0("tmp_", fname))
+  write_parquet(df, tmp)
+  file.rename(tmp, fpath)
 }
 
 # ── Scenario Definitions ────────────────────────────────────────────
@@ -360,6 +372,12 @@ for (sc_id in run_ids) {
     sc_total_days - sc_pre_days
   ))
 
+  # With --skip_existing, n_iterations covers the panels kept from earlier runs
+  kept <- if (skip_existing) {
+    list.files(file.path(output_base, sc_id, effect_labels), pattern = "^panel_\\d+\\.parquet$")
+  }
+  max_iteration <- max(n_iterations, as.integer(gsub("\\D", "", kept)))
+
   # ── Emit metadata.json (one per scenario) ─────────────────
   metadata <- list(
     scenario = sc_id,
@@ -372,8 +390,15 @@ for (sc_id in run_ids) {
     effect_sizes = setNames(as.list(effect_sizes), effect_labels),
     outlier = sc_is_outlier,
     outlier_multiplier = if (sc_is_outlier) outlier_multiplier else NULL,
-    n_iterations = n_iterations,
-    master_seed = master_seed
+    n_iterations = max_iteration,
+    master_seed = master_seed,
+    scenario_index = match(sc_id, names(scenarios)), # part of the seed
+    dgp = list(
+      baseline_mean = baseline_mean, baseline_spread = baseline_spread,
+      trend_slope = trend_slope, seasonality_amplitude = seasonality_amplitude,
+      dow_profile = dow_profile, autocorrelation = autocorrelation,
+      noise_level = noise_level
+    )
   )
   meta_path <- file.path(output_base, sc_id, "metadata.json")
   dir.create(dirname(meta_path), recursive = TRUE, showWarnings = FALSE)
@@ -385,7 +410,12 @@ for (sc_id in run_ids) {
 
     cat(sprintf("  Effect: %s (%.1f%%)\n", eff_label, eff * 100))
 
+    n_new <- 0
     for (it in seq_len(n_iterations)) {
+      if (skip_existing && file.exists(file.path(
+        output_base, sc_id, eff_label, sprintf("panel_%04d.parquet", it)
+      ))) next
+
       # Seed: unique per scenario + iteration, shared across effect sizes
       # so null and effect panels have identical pre-treatment data
       panel_seed <- master_seed * 1000 + match(sc_id, names(scenarios)) * 10000 + it
@@ -424,11 +454,12 @@ for (sc_id in run_ids) {
       # Step 5: Save
       save_panel(df, sc_id, eff_label, it, output_base)
       total_panels <- total_panels + 1
+      n_new <- n_new + 1
     }
 
     cat(sprintf(
       "    Saved %d panels to %s/%s/%s/\n",
-      n_iterations, output_base, sc_id, eff_label
+      n_new, output_base, sc_id, eff_label
     ))
   }
   cat("\n")
@@ -441,8 +472,8 @@ cat(sprintf("Done. Total panels generated: %d\n", total_panels))
 # replicating the style of figures/scenario_timeseries.png.
 # Gives Michael a quick visual sanity check on the generated data.
 
-if (nzchar(only_scenarios)) {
-  cat("\nSubset run: skipping diagnostic plot (needs panels for every scenario).\n")
+if (nzchar(only_scenarios) || !"null" %in% effect_labels) {
+  cat("\nSubset run: skipping diagnostic plot (needs null panels for every scenario).\n")
   quit(save = "no", status = 0)
 }
 

@@ -14,6 +14,7 @@ __pycache__/
 dist/
 build/
 .venv/
+/.venv
 
 # R
 .Rhistory
@@ -38,7 +39,7 @@ next-steps.md
 results/checkpoint.db
 diagnostics/
 
-# Panels — 453 MB, reproducible via `make panels`
+# Panels written by generate_panels.R outside the app
 /panels/
 
 # Backup result files
@@ -69,3 +70,9 @@ figures/reliability_heatmap.png
 # Test and log artifacts
 .pytest_cache/
 *.log
+
+# Shiny app panels and results
+/data/
+
+# Optional project R library used by the Shiny app (may be a symlink)
+/.r-lib

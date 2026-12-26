@@ -13,6 +13,13 @@ Usage: python src/python/run_tools.py [--tools geolift_iid,...] [--workers N]
   --panels-dir  where generate_panels.R wrote the panels (default panels/)
   --results-file  JSONL to append to (default results/raw/results.jsonl)
   --scenarios   comma-separated subset of scenarios (default: all found)
+  --config      tool settings (default config/tools.yaml)
+  --max-iteration  run only panels 1..N (default: every panel found)
+  --alpha-grid-file  CSV to append each fit's interval at the alphas in
+                ALPHA_GRID to (GeoLift variants, CausalImpact, CausalPy; the
+                other tools' intervals can be rescaled from their results)
+  --require-alpha-grid  also run fits whose result is stored but whose
+                alpha grid is not; the stored result is kept
 
 Expects:
   panels/{scenario}/metadata.json       (from generate_panels.R)
@@ -66,6 +73,10 @@ ALL_TOOLS = [
 ]
 
 _append_lock = threading.Lock()
+
+# Alphas in --alpha-grid-file: 0.005, 0.01, ..., 0.3
+ALPHA_GRID = [round(0.005 * i, 3) for i in range(1, 61)]
+ALPHA_GRID_TOOLS = ["causalpy", "geolift", *GEOLIFT_VARIANTS, "causalimpact"]
 
 
 # ── Helpers ────────────────────────────────────────────────────
@@ -130,6 +141,79 @@ def append_result(result: dict, jsonl_path: Path):
             f.flush()
 
 
+def rscript_cmd(script: str, alpha_grid: bool) -> list[str]:
+    """Rscript command for a wrapper, optionally with its interval at every ALPHA_GRID alpha."""
+    if not alpha_grid:
+        return ["Rscript", script]
+    return ["Rscript", "src/R/with_alpha_grid.R", ",".join(map(str, ALPHA_GRID)), script]
+
+
+def load_alpha_grid_keys(path: Path | None) -> set[tuple]:
+    """(scenario, effect_label, iteration, tool) of the rows in an alpha grid file."""
+    if path is None or not path.exists():
+        return set()
+    with open(path) as f:
+        rows = [line.split(",", 4)[:4] for line in f if line.endswith("\n")][1:]
+    return {(r[0], r[1], int(r[2]), r[3]) for r in rows}
+
+
+def append_alpha_grid(key: tuple, grid: dict | None, path: Path):
+    """Append one fit's bounds (level scale) and significance per ALPHA_GRID alpha.
+
+    A failed fit gets empty bounds, so that it is not run again each time.
+    """
+    n = len(ALPHA_GRID)
+    grid = grid or {"lower": [None] * n, "upper": [None] * n, "significant": [None] * n}
+    cells = [*key]
+    for name in ("lower", "upper", "significant"):
+        cells += ["" if v is None else f"{v:.10g}" for v in grid[name]]
+    with _append_lock:
+        new = not path.exists()
+        with open(path, "a") as f:
+            if new:
+                names = [f"{p}_{a}" for p in ("lower", "upper", "sig") for a in ALPHA_GRID]
+                f.write(",".join(["scenario", "effect_label", "iteration", "tool", *names]) + "\n")
+            f.write(",".join(map(str, cells)) + "\n")
+            f.flush()
+
+
+def run_causalpy_with_grid(**kwargs) -> tuple[list, dict | None]:
+    """run_causalpy(), plus its HDI and significance at every ALPHA_GRID alpha.
+
+    run_causalpy() passes its posterior ATT draws to arviz.hdi(), first as a
+    share of the counterfactual (used for significance), then on the level
+    scale (used for coverage). They are picked up there, so its code and
+    results stay as they are. Needs a single posterior type.
+    """
+    from src.python import run_causalpy as module
+    if len(kwargs["config"]["posteriors"]) != 1:
+        sys.exit("The alpha grid needs a single CausalPy posterior type")
+    az, me, draws = module.az, threading.get_ident(), []
+
+    class _Arviz:
+        def __getattr__(self, name):
+            return getattr(az, name)
+
+        @staticmethod
+        def hdi(x, *args, **kw):
+            if threading.get_ident() == me:
+                draws.append(np.asarray(x))
+            return az.hdi(x, *args, **kw)
+
+    module.az = _Arviz()
+    try:
+        results = module.run_causalpy(**kwargs)
+    finally:
+        module.az = az
+    if len(draws) != 2:
+        return results, None
+    pct, level = ([az.hdi(x, hdi_prob=1 - a) for a in ALPHA_GRID] for x in draws)
+    return results, {
+        "lower": [float(b[0]) for b in level], "upper": [float(b[1]) for b in level],
+        "significant": [int(b[0] > 0 or b[1] < 0) for b in pct],
+    }
+
+
 def run_geolift_subprocess(
     geolift_df: pd.DataFrame,
     treated_units: list[str],
@@ -140,6 +224,7 @@ def run_geolift_subprocess(
     lib: str | None = None,
     seed: int | None = None,
     conformal_type: str | None = None,
+    alpha_grid: bool = False,
 ) -> dict:
     """Run GeoLift as an R subprocess via src/R/run_geolift.R.
 
@@ -154,7 +239,7 @@ def run_geolift_subprocess(
 
     try:
         cmd = [
-            "Rscript", "src/R/run_geolift.R",
+            *rscript_cmd("src/R/run_geolift.R", alpha_grid),
             "--input", input_path,
             "--output", output_path,
             "--locations", ",".join(treated_units),
@@ -240,6 +325,7 @@ def run_causalimpact_subprocess(
     treatment_end: int,
     ci_config: dict,
     iteration: int = None,
+    alpha_grid: bool = False,
 ) -> dict:
     """Run CausalImpact as an R subprocess via src/R/run_causalimpact.R."""
     with tempfile.NamedTemporaryFile(mode="w", suffix=".csv", delete=False) as tmp_in:
@@ -254,7 +340,7 @@ def run_causalimpact_subprocess(
         niter = ci_config["model_args"].get("niter", 1000)
 
         cmd = [
-            "Rscript", "src/R/run_causalimpact.R",
+            *rscript_cmd("src/R/run_causalimpact.R", alpha_grid),
             "--input", input_path,
             "--output", output_path,
             "--locations", ",".join(treated_units),
@@ -304,8 +390,31 @@ def run_panel(
     variant_configs: dict[str, dict] | None = None,
     sc_configs: dict[str, dict] | None = None,
     tools: set[str] | None = None,
+    grid_path: Path | None = None,
+    grid_done: set[tuple] | None = None,
+    require_grid: bool = False,
 ):
     """Run all tools on one panel. Skips tools already in completed set."""
+    grid = grid_path is not None
+    grid_done = set() if grid_done is None else grid_done
+
+    def needs_fit(key, tool=None):
+        """Not stored yet, or (with --require-alpha-grid) stored without its alpha grid."""
+        return key not in completed or (
+            require_grid and tool in ALPHA_GRID_TOOLS
+            and (scenario, effect_label, iteration, tool) not in grid_done
+        )
+
+    def store(result, key, tool, alpha_grid=None):
+        # Grid first: a stored result then always has its grid
+        gkey = (scenario, effect_label, iteration, tool)
+        if grid and tool in ALPHA_GRID_TOOLS and gkey not in grid_done:
+            append_alpha_grid(gkey, alpha_grid, grid_path)
+            grid_done.add(gkey)
+        if key not in completed:
+            append_result(result, jsonl_path)
+            completed.add(key)
+
     tools = set(ALL_TOOLS) if tools is None else tools
     df = pd.read_parquet(panel_path)
     treated_units = df[df["treated"]]["geo"].unique().tolist()
@@ -328,18 +437,18 @@ def run_panel(
     mm_key = (scenario, effect_label, iteration, "google_mm")
     ci_key = (scenario, effect_label, iteration, "causalimpact")
 
-    need_cp = "causalpy" in tools and any(k not in completed for k in cp_keys)
-    need_gl = "geolift" in tools and gl_key not in completed
+    need_cp = "causalpy" in tools and any(needs_fit(k, "causalpy") for k in cp_keys)
+    need_gl = "geolift" in tools and needs_fit(gl_key, "geolift")
     need_variants = [
         v for v in GEOLIFT_VARIANTS
-        if v in tools and (scenario, effect_label, iteration, v) not in completed
+        if v in tools and needs_fit((scenario, effect_label, iteration, v), v)
     ]
     need_sc = [
         t for t in R_SC_TOOLS
-        if t in tools and (scenario, effect_label, iteration, t) not in completed
+        if t in tools and needs_fit((scenario, effect_label, iteration, t))
     ]
     need_mm = "google_mm" in tools and mm_key not in completed
-    need_ci = "causalimpact" in tools and ci_key not in completed
+    need_ci = "causalimpact" in tools and needs_fit(ci_key, "causalimpact")
 
     if not (need_cp or need_gl or need_variants or need_sc or need_mm or need_ci):
         return 0  # nothing to do
@@ -354,17 +463,18 @@ def run_panel(
 
     def _run_cp():
         from src.python.run_causalpy import run_causalpy
-        return run_causalpy(
+        kwargs = dict(
             wide_df=wide_df, treated_units=treated_units,
             treatment_time=treatment_start,
             config=cp_config, iteration=iteration,
         )
+        return run_causalpy_with_grid(**kwargs) if grid else (run_causalpy(**kwargs), None)
 
     def _run_gl():
         return run_geolift_subprocess(
             geolift_df=geolift_df, treated_units=treated_units,
             treatment_start=treatment_start, treatment_end=treatment_end,
-            alpha=gl_alpha,
+            alpha=gl_alpha, alpha_grid=grid,
         )
 
     def _run_variant(cfg):
@@ -375,7 +485,7 @@ def run_panel(
             treatment_start=treatment_start, treatment_end=treatment_end,
             alpha=cfg["alpha"], method=cfg["ci_method"],
             lib=cfg.get("r_lib"), seed=iteration,
-            conformal_type=cfg.get("conformal_type"),
+            conformal_type=cfg.get("conformal_type"), alpha_grid=grid,
         )
 
     def _run_sc(tool):
@@ -390,7 +500,7 @@ def run_panel(
             ci_df=ci_df, treated_units=treated_units,
             treatment_start=treatment_start, treatment_end=treatment_end,
             ci_config=ci_config,
-            iteration=iteration,
+            iteration=iteration, alpha_grid=grid,
         )
 
     with ThreadPoolExecutor(
@@ -404,7 +514,7 @@ def run_panel(
         ci_future = pool.submit(_run_ci) if need_ci else None
 
         if cp_future:
-            cp_results = cp_future.result()
+            cp_results, cp_grid = cp_future.result()
         if gl_future:
             gl_result = gl_future.result()
         sc_futures = {t: pool.submit(_run_sc, t) for t in need_sc}
@@ -434,7 +544,7 @@ def run_panel(
                 cp_res.att_level / true_cf_mean
                 if true_cf_mean != 0 else np.nan
             )
-            append_result({
+            store({
                 "scenario": scenario, "effect_label": effect_label,
                 "effect_pct": effect_pct, "iteration": iteration,
                 "tool": "causalpy", "posterior_type": cp_res.posterior_type,
@@ -451,8 +561,7 @@ def run_panel(
                 "ess_tail_min": cp_res.ess_tail_min,
                 "n_divergences": cp_res.n_divergences,
                 "runtime_seconds": cp_res.runtime_seconds,
-            }, jsonl_path)
-            completed.add((scenario, effect_label, iteration, tool_label))
+            }, (scenario, effect_label, iteration, tool_label), "causalpy", cp_grid)
 
     if mm_result:
         coverage = check_coverage(
@@ -462,7 +571,7 @@ def run_panel(
             mm_result.att_level / true_cf_mean
             if true_cf_mean != 0 else np.nan
         )
-        append_result({
+        store({
             "scenario": scenario, "effect_label": effect_label,
             "effect_pct": effect_pct, "iteration": iteration,
             "tool": "google_mm", "posterior_type": "",
@@ -476,8 +585,7 @@ def run_panel(
             "r_squared": mm_result.r_squared,
             "durbin_watson": mm_result.durbin_watson,
             "runtime_seconds": mm_result.runtime_seconds,
-        }, jsonl_path)
-        completed.add(mm_key)
+        }, mm_key, "google_mm")
 
     if gl_result:
         gl_att_level = gl_result.get("att_level")
@@ -491,7 +599,7 @@ def run_panel(
             gl_att_level / true_cf_mean
             if gl_att_level is not None and true_cf_mean != 0 else np.nan
         )
-        append_result({
+        store({
             "scenario": scenario, "effect_label": effect_label,
             "effect_pct": effect_pct, "iteration": iteration,
             "tool": "geolift", "posterior_type": "",
@@ -505,8 +613,7 @@ def run_panel(
             "significant": gl_result.get("significant", False),
             "p_value": gl_result.get("p_value"),
             "runtime_seconds": gl_result.get("runtime_seconds", 0),
-        }, jsonl_path)
-        completed.add(gl_key)
+        }, gl_key, "geolift", gl_result.get("alpha_grid"))
 
     for variant, glb_result in {**variant_results, **sc_results}.items():
         glb_att_level = glb_result.get("att_level")
@@ -522,7 +629,7 @@ def run_panel(
             if glb_att_level is not None and true_cf_mean != 0 else np.nan
         )
         diag = glb_result.get("diagnostics") or {}
-        append_result({
+        store({
             "scenario": scenario, "effect_label": effect_label,
             "effect_pct": effect_pct, "iteration": iteration,
             "tool": variant, "posterior_type": "",
@@ -541,8 +648,7 @@ def run_panel(
             "status": glb_result.get("status"),
             "error_message": glb_result.get("error_message"),
             "runtime_seconds": glb_result.get("runtime_seconds", 0),
-        }, jsonl_path)
-        completed.add((scenario, effect_label, iteration, variant))
+        }, (scenario, effect_label, iteration, variant), variant, glb_result.get("alpha_grid"))
 
     if ci_result_raw:
         ci_att_level = ci_result_raw.get("att_level")
@@ -556,7 +662,7 @@ def run_panel(
             ci_att_level / true_cf_mean
             if ci_att_level is not None and true_cf_mean != 0 else np.nan
         )
-        append_result({
+        store({
             "scenario": scenario, "effect_label": effect_label,
             "effect_pct": effect_pct, "iteration": iteration,
             "tool": "causalimpact", "posterior_type": "",
@@ -569,8 +675,7 @@ def run_panel(
             "coverage": coverage,
             "significant": ci_result_raw.get("significant", False),
             "runtime_seconds": ci_result_raw.get("runtime_seconds", 0),
-        }, jsonl_path)
-        completed.add(ci_key)
+        }, ci_key, "causalimpact", ci_result_raw.get("alpha_grid"))
 
     return 1  # work was done
 
@@ -587,7 +692,17 @@ def main():
     parser.add_argument("--results-file", default="results/raw/results.jsonl")
     parser.add_argument("--scenarios", default="",
                         help="comma-separated subset, e.g. A1,A5 (default: all found)")
+    parser.add_argument("--config", default="config/tools.yaml")
+    parser.add_argument("--max-iteration", type=int, default=None,
+                        help="run only panels 1..N (default: every panel found)")
+    parser.add_argument("--alpha-grid-file", default=None,
+                        help="CSV for each fit's interval at the alphas in ALPHA_GRID")
+    parser.add_argument("--require-alpha-grid", action="store_true",
+                        help="also run stored fits that have no alpha grid yet")
     cli = parser.parse_args()
+    if cli.require_alpha_grid and not cli.alpha_grid_file:
+        sys.exit("--require-alpha-grid needs --alpha-grid-file")
+    grid_path = Path(cli.alpha_grid_file) if cli.alpha_grid_file else None
     tools = {t.strip() for t in cli.tools.split(",") if t.strip()}
     unknown = tools - set(ALL_TOOLS)
     if unknown:
@@ -598,7 +713,7 @@ def main():
     jsonl_path.parent.mkdir(parents=True, exist_ok=True)
 
     # Load tool configs once (avoids re-reading YAML per iteration)
-    with open("config/tools.yaml") as f:
+    with open(cli.config) as f:
         tools_cfg = yaml.safe_load(f)
     cp_config = tools_cfg["causalpy"]
     mm_config = tools_cfg["google_mm"]
@@ -630,13 +745,15 @@ def main():
     if completed:
         print(f"Crash recovery: {len(completed)} results already done, skipping")
 
+    grid_done = load_alpha_grid_keys(grid_path)
+
     # Discover scenarios from metadata.json files
     scenarios = discover_scenarios(panels_dir)
     if cli.scenarios:
         keep = {s.strip() for s in cli.scenarios.split(",") if s.strip()}
         scenarios = [s for s in scenarios if s["scenario"] in keep]
     if not scenarios:
-        print("No scenarios found in panels/. Run `make panels` first.")
+        print(f"No scenarios found in {panels_dir}/. Generate panels in the app first.")
         sys.exit(1)
 
     print(f"Scenarios: {[s['scenario'] for s in scenarios]}")
@@ -655,6 +772,9 @@ def main():
         for effect_label, effect_pct in meta["effect_sizes"].items():
             effect_dir = panels_dir / sc / effect_label
             panel_files = sorted(effect_dir.glob("panel_*.parquet"))
+            if cli.max_iteration is not None:
+                panel_files = [p for p in panel_files
+                               if int(p.stem.split("_")[1]) <= cli.max_iteration]
 
             if not panel_files:
                 print(f"  {effect_label}: no panels found")
@@ -673,7 +793,8 @@ def main():
                     cp_config=cp_config, mm_config=mm_config,
                     gl_alpha=gl_alpha, ci_config=ci_config,
                     variant_configs=variant_configs, sc_configs=sc_configs,
-                    tools=tools,
+                    tools=tools, grid_path=grid_path, grid_done=grid_done,
+                    require_grid=cli.require_alpha_grid,
                 )
 
             with ThreadPoolExecutor(max_workers=max(1, cli.workers)) as panel_pool:

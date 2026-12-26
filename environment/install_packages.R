@@ -34,6 +34,13 @@ if (!requireNamespace("jsonlite", quietly = TRUE)) {
   install.packages("jsonlite", repos = "https://cloud.r-project.org")
 }
 
+# The Shiny app
+for (pkg in c("shiny", "processx")) {
+  if (!requireNamespace(pkg, quietly = TRUE)) {
+    install.packages(pkg, repos = "https://cloud.r-project.org")
+  }
+}
+
 # Additional R packages (plotting and data manipulation)
 for (pkg in c("dplyr", "ggplot2", "ggtext", "patchwork", "labeling")) {
   if (!requireNamespace(pkg, quietly = TRUE)) {
