@@ -14,12 +14,11 @@
 #   Monte Carlo runs, increase to 1000.
 #
 # CROSS-GEO CORRELATION CAVEAT:
-#   The only source of cross-geo variation is baseline level differences:
-#   All geos share identical trend & seasonality, but noise is independent
-#   across geos. This makes it easy to build counterfactuals because all
-#   donors move in lockstep (up to noise). If tools perform too uniformly
-#   across scenarios, add geo-specific trend variation (e.g., small random
-#   perturbation of trend_slope per geo) as a future extension.
+#   In A1-A5 and A7 the only source of cross-geo variation is baseline level
+#   differences: all geos share identical trend & seasonality, but noise is
+#   independent across geos. This makes it easy to build counterfactuals
+#   because all donors move in lockstep (up to noise). In A6 every geo has its
+#   own small random trend (see trend_slope_range).
 #
 # Output: parquet files in panels/{scenario}/{effect}/
 # Schema: geo (chr), date (int), Y (dbl), Y_counterfactual (dbl), treated (lgl)
@@ -59,6 +58,12 @@ baseline_spread <- 0.6
 # 0.001 = 0.1% daily growth (~3% monthly). Set to 0 for no trend.
 trend_slope <- 0.001
 
+# Random differences in trend between geos (0 = none; A6 overrides both trend
+# parameters). Each geo's daily growth rate is drawn from
+# Uniform(trend_slope - trend_slope_range, trend_slope + trend_slope_range),
+# independently per geo, treated ones included, and per panel.
+trend_slope_range <- 0
+
 # Weekly seasonality = each DOW has a typical level relative to the baseline.
 # seasonality_amplitude scales the day-of-week profile below.
 # 0.05 = subtle, 0.10 = moderate, 0.20 = pronounced
@@ -78,6 +83,9 @@ dow_profile <- c(-1.0, -0.5, 0.0, 0.2, 0.8, 1.0, 0.5)
 #   0.3  = moderate persistence (realistic for many business metrics)
 #   0.5  = high persistence (strong momentum — still realistic but
 #           makes treatment effects harder to detect)
+#   0.9  = very high persistence (A7): slow swings that last for weeks
+# A scenario that overrides it keeps the noise's overall size (its SD over the
+# long run); see noise_scale().
 autocorrelation <- 0.30
 
 # Noise level (log-scale)
@@ -186,16 +194,38 @@ select_treated <- function(baselines, n_treated) {
   )
 }
 
+draw_trend_slopes <- function(n_geos, trend_slope, trend_slope_range, seed) {
+  # One daily growth rate per geo. Without a range, all geos share trend_slope
+  # and no random numbers are drawn.
+  if (trend_slope_range == 0) return(rep(trend_slope, n_geos))
+  set.seed(seed)
+  runif(n_geos, trend_slope - trend_slope_range, trend_slope + trend_slope_range)
+}
+
+noise_scale <- function(phi, default_phi) {
+  # SDs of the AR(1) noise's first day and of its daily innovations.
+  #
+  # With innovations of SD s the noise has a long-run SD of s / sqrt(1 - phi^2).
+  # With the default coefficient both SDs are 1. With another one, the
+  # innovations are scaled so that the long-run SD stays as with the default,
+  # and day 1 is drawn with that SD, so the noise has the same size on every day
+  # instead of growing over the first weeks.
+  if (phi == default_phi) return(list(first = 1, innovation = 1))
+  long_run <- 1 / sqrt(1 - default_phi^2)
+  list(first = long_run, innovation = long_run * sqrt(1 - phi^2))
+}
+
 generate_panel <- function(baselines, treated_idx, effect_pct,
                            total_days, pre_days,
                            trend_slope, seasonality_amplitude, dow_profile,
                            autocorrelation, noise_level,
                            noise_baselines = NULL,
+                           noise_sd = list(first = 1, innovation = 1),
                            seed) {
   # Generate one complete panel of synthetic geo-level time series data.
   #
   # DGP for each geo i at time t:
-  #   Y_cf_{i,t} = baseline_i * trend_t * season_t *
+  #   Y_cf_{i,t} = baseline_i * trend_{i,t} * season_t *
   #                exp(noise_level * scale_i * ar_noise_{i,t})
   #   where scale_i = sqrt(noise_baselines_i / mean(noise_baselines))
   #   Square-root scaling: a geo 4x larger gets 2x the noise amplitude,
@@ -214,7 +244,8 @@ generate_panel <- function(baselines, treated_idx, effect_pct,
   #   effect_pct: treatment effect proportion (0.0 or 0.075)
   #   total_days: total number of days
   #   pre_days: number of pre-treatment days
-  #   trend_slope: daily multiplicative trend rate
+  #   trend_slope: daily multiplicative trend rate of each geo (one per geo,
+  #     from draw_trend_slopes())
   #   seasonality_amplitude: scales the dow_profile
   #   dow_profile: 7-element numeric vector (Mon-Sun), normalized to [-1, +1]
   #   autocorrelation: AR(1) coefficient on noise
@@ -223,6 +254,7 @@ generate_panel <- function(baselines, treated_idx, effect_pct,
   #     (scale_i computation). Defaults to baselines when NULL. Pass the
   #     pre-inflation baselines here to prevent outlier inflation from
   #     also amplifying noise amplitude (A2 scenario).
+  #   noise_sd: SDs of the noise's first day and innovations, from noise_scale()
   #   seed: RNG seed for this panel
   #
   # Returns:
@@ -239,9 +271,6 @@ generate_panel <- function(baselines, treated_idx, effect_pct,
   # ── Build shared time-series skeleton ──────────────────────────
   t_seq <- seq_len(total_days)
 
-  # Trend: multiplicative daily growth
-  trend <- 1 + trend_slope * t_seq
-
   # Seasonality: day-of-week profile, repeating weekly
   # Day 1 = Monday, so (t-1) %% 7 + 1 maps day t to dow_profile index
   season <- 1 + seasonality_amplitude * dow_profile[((t_seq - 1) %% 7) + 1]
@@ -252,12 +281,15 @@ generate_panel <- function(baselines, treated_idx, effect_pct,
   Y <- matrix(NA_real_, nrow = total_days, ncol = n_geos)
 
   for (i in seq_len(n_geos)) {
+    # Trend: multiplicative daily growth
+    trend <- 1 + trend_slope[i] * t_seq
+
     # AR(1) noise process
     noise <- numeric(total_days)
     innovations <- rnorm(total_days)
-    noise[1] <- innovations[1]
+    noise[1] <- noise_sd$first * innovations[1]
     for (t in 2:total_days) {
-      noise[t] <- autocorrelation * noise[t - 1] + innovations[t]
+      noise[t] <- autocorrelation * noise[t - 1] + noise_sd$innovation * innovations[t]
     }
 
     # Geo-specific noise scaling: bigger geos get more absolute noise,
@@ -331,14 +363,22 @@ save_panel <- function(df, scenario_id, effect_label, iteration,
 # | A3       | Small pool — only 10 geos instead of 21              |
 # | A4       | Short pre-treatment — 30 days of history, not 90     |
 # | A5       | 20 vs 20 — A1 with 20 treated + 20 control geos      |
+# | A6       | Varying trends — A1, but each geo has its own trend  |
+# | A7       | Strong autocorrelation — A1 without trend, AR(1) 0.9 |
 
 scenarios <- list(
   A1 = list(),
   A2 = list(outlier = TRUE),
   A3 = list(n_control = 9),
   A4 = list(total_days = 45, pre_days = 30),
-  # A5 is appended last so A1–A4 keep their scenario index (and hence seeds).
-  A5 = list(n_treated = 20, n_control = 20)
+  # New scenarios are appended so the others keep their index (and hence seeds).
+  A5 = list(n_treated = 20, n_control = 20),
+  # Between -0.1% and +0.1% a day: from the average pre-period day to the average
+  # test day, a geo changes by about -5% to +5%. In A1 all geos grow by 5%.
+  A6 = list(trend_slope = 0, trend_slope_range = 0.001),
+  # The noise is as large as in A1 but fades slowly: half of a deviation is left
+  # after about a week (0.9^7 = 0.48), against 0.3 of it after one day in A1.
+  A7 = list(trend_slope = 0, autocorrelation = 0.9)
 )
 
 # ── Main Loop ───────────────────────────────────────────────────────
@@ -363,6 +403,11 @@ for (sc_id in run_ids) {
   sc_pre_days <- if (!is.null(sc$pre_days)) sc$pre_days else pre_days
   sc_is_outlier <- isTRUE(sc$outlier)
   sc_n_treated <- if (!is.null(sc$n_treated)) sc$n_treated else n_treated
+
+  sc_trend_slope <- if (!is.null(sc$trend_slope)) sc$trend_slope else trend_slope
+  sc_trend_range <- if (!is.null(sc$trend_slope_range)) sc$trend_slope_range else trend_slope_range
+  sc_autocorrelation <- if (!is.null(sc$autocorrelation)) sc$autocorrelation else autocorrelation
+  sc_noise_sd <- noise_scale(sc_autocorrelation, autocorrelation)
 
   n_geos <- sc_n_treated + sc_n_control
 
@@ -395,11 +440,14 @@ for (sc_id in run_ids) {
     scenario_index = match(sc_id, names(scenarios)), # part of the seed
     dgp = list(
       baseline_mean = baseline_mean, baseline_spread = baseline_spread,
-      trend_slope = trend_slope, seasonality_amplitude = seasonality_amplitude,
-      dow_profile = dow_profile, autocorrelation = autocorrelation,
+      trend_slope = sc_trend_slope, seasonality_amplitude = seasonality_amplitude,
+      dow_profile = dow_profile, autocorrelation = sc_autocorrelation,
       noise_level = noise_level
     )
   )
+  # Listed only where used, so the settings of the other scenarios stay the same
+  if (sc_trend_range > 0) metadata$dgp$trend_slope_range <- sc_trend_range
+  if (sc_autocorrelation != autocorrelation) metadata$dgp$noise_sd <- lapply(sc_noise_sd, round, 6)
   meta_path <- file.path(output_base, sc_id, "metadata.json")
   dir.create(dirname(meta_path), recursive = TRUE, showWarnings = FALSE)
   writeLines(toJSON(metadata, auto_unbox = TRUE, pretty = TRUE), meta_path)
@@ -435,23 +483,31 @@ for (sc_id in run_ids) {
         baselines[sel$treated_idx] <- outlier_multiplier * baselines[sel$treated_idx]
       }
 
-      # Step 4: Generate panel (use offset seed to avoid correlation with baselines)
+      # Step 4: Draw the trends, with a seed of their own so the baselines and
+      # noise don't depend on them. Not inside the generate_panel() call: R would
+      # evaluate it there after set.seed() and change the noise.
+      slopes <- draw_trend_slopes(n_geos, sc_trend_slope, sc_trend_range,
+        seed = panel_seed + 200000
+      )
+
+      # Step 5: Generate panel (use offset seed to avoid correlation with baselines)
       df <- generate_panel(
         baselines = baselines,
         treated_idx = sel$treated_idx,
         effect_pct = eff,
         total_days = sc_total_days,
         pre_days = sc_pre_days,
-        trend_slope = trend_slope,
+        trend_slope = slopes,
         seasonality_amplitude = seasonality_amplitude,
         dow_profile = dow_profile,
-        autocorrelation = autocorrelation,
+        autocorrelation = sc_autocorrelation,
         noise_level = noise_level,
         noise_baselines = noise_baselines,
+        noise_sd = sc_noise_sd,
         seed = panel_seed + 100000
       )
 
-      # Step 5: Save
+      # Step 6: Save
       save_panel(df, sc_id, eff_label, it, output_base)
       total_panels <- total_panels + 1
       n_new <- n_new + 1
@@ -484,7 +540,9 @@ scenario_labels <- c(
   A2 = "A2: Outlier (5x)",
   A3 = "A3: Small Pool",
   A4 = "A4: Short Pre-Treatment",
-  A5 = "A5: 20 Treated vs 20 Control"
+  A5 = "A5: 20 Treated vs 20 Control",
+  A6 = "A6: Varying Trends",
+  A7 = "A7: Strong Autocorrelation"
 )
 
 # Colors matching the existing figure
@@ -591,8 +649,13 @@ for (sc_id in names(scenarios)) {
   # Per-subplot annotation: scenario-specific parameter values
   # Placed at top-right, away from the legend, showing only what varies
   outlier_note <- if (sc_is_outlier) paste0("\ntreated geo \u00d7", outlier_multiplier) else ""
-  param_note <- sprintf("geos = %d (%d treated) | pre = %d days%s",
-    n_geos, sc_n_treated, sc_pre_days, outlier_note)
+  trend_note <- if (!is.null(sc$trend_slope_range)) {
+    sprintf("\ntrend per geo: %+g%% to %+g%%/day", 100 * (sc$trend_slope - sc$trend_slope_range),
+      100 * (sc$trend_slope + sc$trend_slope_range))
+  } else if (identical(sc$trend_slope, 0)) "\nno trend" else ""
+  ar_note <- if (!is.null(sc$autocorrelation)) paste0("\nAR(1) = ", sc$autocorrelation) else ""
+  param_note <- sprintf("geos = %d (%d treated) | pre = %d days%s%s%s",
+    n_geos, sc_n_treated, sc_pre_days, outlier_note, trend_note, ar_note)
   legend("topright",
     legend = param_note,
     bty = "n", cex = 1.00, text.col = "gray30", text.font = 3

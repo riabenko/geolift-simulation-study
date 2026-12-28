@@ -6,17 +6,18 @@ Usage: python src/python/run_tools.py [--tools geolift_iid,...] [--workers N]
                                        [--panels-dir panels]
 
   --tools       comma-separated subset of: causalpy, google_mm, geolift,
-                geolift_jackknife, geolift_iid, geolift_block_placebo,
+                geolift_jackknife, geolift_iid, geolift_block_placebo_ar,
                 causalimpact, synthdid (default: all)
-  --workers     panels processed in parallel (default 1). Useful when only
-                the R-subprocess tools run.
+  --workers     panels processed in parallel (default 1). With several,
+                run CausalPy and synthdid on their own: their fits then get
+                a process each.
   --panels-dir  where generate_panels.R wrote the panels (default panels/)
   --results-file  JSONL to append to (default results/raw/results.jsonl)
   --scenarios   comma-separated subset of scenarios (default: all found)
   --config      tool settings (default config/tools.yaml)
   --max-iteration  run only panels 1..N (default: every panel found)
   --alpha-grid-file  CSV to append each fit's interval at the alphas in
-                ALPHA_GRID to (GeoLift variants, CausalImpact, CausalPy; the
+                ALPHA_GRID to (GeoLift methods, CausalImpact, CausalPy; the
                 other tools' intervals can be rescaled from their results)
   --require-alpha-grid  also run fits whose result is stored but whose
                 alpha grid is not; the stored result is kept
@@ -34,14 +35,17 @@ from __future__ import annotations
 
 import argparse
 import json
+import multiprocessing
 import os
 import subprocess
 import sys
 import threading
 import tempfile
 import time
-from concurrent.futures import ThreadPoolExecutor
+from concurrent.futures import ProcessPoolExecutor, ThreadPoolExecutor
+from dataclasses import asdict
 from pathlib import Path
+from types import SimpleNamespace
 
 import numpy as np
 import pandas as pd
@@ -58,25 +62,26 @@ from src.python.data_converters import (
 # (e.g. --tools geolift_iid) works without the PyMC / matched_markets stack.
 
 # GeoLift variants: same model as `geolift`, different CI method. Each has its
-# own section in config/tools.yaml (ci_method, alpha, conformal_type). All run on causewise (GeoLift continued).
+# own section in config/tools.yaml (ci_method, alpha, conformal_type). All run on geoliftlocal.
 GEOLIFT_VARIANTS = ["geolift_jackknife", "geolift_iid"]
 
-# Other R synthetic-control tools, each with a wrapper script and a section in
-# config/tools.yaml (script, alpha, r_lib, extra_args). geolift_block_placebo
-# reuses GeoLift's ASCM fit (via causewise) with a block placebo interval; it
-# takes the long panel like synthdid, so it runs through the same wrapper.
-R_SC_TOOLS = ["synthdid", "geolift_block_placebo"]
+# Other synthetic-control tools, which take the long panel. synthdid runs in
+# Python (run_synthdid.py). The others are R wrapper scripts with a section in
+# config/tools.yaml (script, alpha, r_lib, extra_args): geolift_block_placebo_ar
+# is GeoLift's ASCM fit on rescaled controls with a block placebo interval.
+SC_TOOLS = ["synthdid", "geolift_block_placebo_ar"]
 
 ALL_TOOLS = [
     "causalpy", "google_mm", "geolift", *GEOLIFT_VARIANTS, "causalimpact",
-    *R_SC_TOOLS,
+    *SC_TOOLS,
 ]
 
 _append_lock = threading.Lock()
 
 # Alphas in --alpha-grid-file: 0.005, 0.01, ..., 0.3
 ALPHA_GRID = [round(0.005 * i, 3) for i in range(1, 61)]
-ALPHA_GRID_TOOLS = ["causalpy", "geolift", *GEOLIFT_VARIANTS, "causalimpact"]
+ALPHA_GRID_TOOLS = ["causalpy", "geolift", *GEOLIFT_VARIANTS, "causalimpact",
+                    "geolift_block_placebo_ar"]
 
 
 # ── Helpers ────────────────────────────────────────────────────
@@ -143,9 +148,100 @@ def append_result(result: dict, jsonl_path: Path):
 
 def rscript_cmd(script: str, alpha_grid: bool) -> list[str]:
     """Rscript command for a wrapper, optionally with its interval at every ALPHA_GRID alpha."""
-    if not alpha_grid:
-        return ["Rscript", script]
-    return ["Rscript", "src/R/with_alpha_grid.R", ",".join(map(str, ALPHA_GRID)), script]
+    cmd = [script]
+    if alpha_grid:
+        cmd = ["src/R/with_alpha_grid.R", ",".join(map(str, ALPHA_GRID)), *cmd]
+    return ["Rscript", *cmd]
+
+
+class RWorkers:
+    """R sessions that stay open for many fits (src/R/worker.R).
+
+    run() takes a command from rscript_cmd() and does what subprocess.run()
+    would, without starting R and loading the packages for every fit. As many
+    sessions are opened as there are calls at the same time. A session only gets
+    calls of the same scripts and R library: with_alpha_grid.R changes functions
+    of the package it is used with.
+    """
+
+    def __init__(self):
+        self._idle, self._all, self._lock = {}, [], threading.Lock()
+
+    @staticmethod
+    def _kind(cmd):
+        lib = cmd[cmd.index("--lib") + 1] if "--lib" in cmd else None
+        return (*[a for a in cmd if a.endswith(".R")], lib)
+
+    def _take(self, kind):
+        with self._lock:
+            idle = self._idle.setdefault(kind, [])
+            while idle:
+                worker = idle.pop()
+                if worker.poll() is None:
+                    return worker
+            worker = subprocess.Popen(
+                ["Rscript", "src/R/worker.R"], text=True,
+                stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
+            )
+            self._all.append(worker)
+            return worker
+
+    def run(self, cmd: list[str], timeout: float) -> bool:
+        """Run one command in an open session. False if it failed."""
+        kind = self._kind(cmd)
+        worker = self._take(kind)
+        late = threading.Event()
+
+        def stop():
+            late.set()
+            worker.kill()
+
+        timer = threading.Timer(timeout, stop)
+        timer.start()
+        try:
+            worker.stdin.write(json.dumps(cmd[1:]) + "\n")
+            worker.stdin.flush()
+            for line in worker.stdout:
+                if line.startswith("WORKER_DONE"):
+                    break
+            else:   # the session ended
+                line = ""
+        except BrokenPipeError:
+            line = ""
+        finally:
+            timer.cancel()
+        if late.is_set():
+            raise subprocess.TimeoutExpired(cmd, timeout)
+        if line:
+            with self._lock:
+                self._idle[kind].append(worker)
+        return line.split() == ["WORKER_DONE", "ok"]
+
+    def close(self):
+        for worker in self._all:
+            if worker.poll() is None:
+                worker.stdin.close()   # worker.R ends when its input does
+                worker.wait()
+
+
+r_workers = RWorkers()
+
+
+def open_ends(result: dict) -> dict:
+    """Marks of a GeoLift interval without a limit on a side (its bound is null)."""
+    return {k: True for k in ("ci_open_lower", "ci_open_upper") if result.get(k)}
+
+
+def covers(result: dict, true_value: float) -> bool:
+    """check_coverage() of a GeoLift interval; an open end covers everything on its side."""
+    lower, upper = result.get("ci_lower_level"), result.get("ci_upper_level")
+    if result.get("ci_open_lower"):
+        lower = -np.inf
+    if result.get("ci_open_upper"):
+        upper = np.inf
+    if lower is None or upper is None:
+        return False
+    return check_coverage(lower, upper, true_value)
 
 
 def load_alpha_grid_keys(path: Path | None) -> set[tuple]:
@@ -160,13 +256,14 @@ def load_alpha_grid_keys(path: Path | None) -> set[tuple]:
 def append_alpha_grid(key: tuple, grid: dict | None, path: Path):
     """Append one fit's bounds (level scale) and significance per ALPHA_GRID alpha.
 
-    A failed fit gets empty bounds, so that it is not run again each time.
+    A failed fit gets empty bounds, so that it is not run again each time. The
+    end of an interval without a limit on that side is -inf or inf.
     """
     n = len(ALPHA_GRID)
     grid = grid or {"lower": [None] * n, "upper": [None] * n, "significant": [None] * n}
     cells = [*key]
     for name in ("lower", "upper", "significant"):
-        cells += ["" if v is None else f"{v:.10g}" for v in grid[name]]
+        cells += ["" if v is None else f"{float(v):.10g}" for v in grid[name]]
     with _append_lock:
         new = not path.exists()
         with open(path, "a") as f:
@@ -214,6 +311,82 @@ def run_causalpy_with_grid(**kwargs) -> tuple[list, dict | None]:
     }
 
 
+def _start_causalpy_worker(numbers):
+    """Give a CausalPy worker process its own PyTensor compile cache.
+
+    The caches are kept, so only the first run with a worker number compiles
+    from scratch.
+    """
+    cache = Path.home() / ".pytensor" / f"run_tools_worker_{numbers.get()}"
+    flags = [f for f in os.environ.get("PYTENSOR_FLAGS", "").split(",") if f]
+    os.environ["PYTENSOR_FLAGS"] = ",".join([*flags, f"base_compiledir={cache}"])
+
+    _exit_with_parent()
+
+
+def _exit_with_parent():
+    """Don't outlive run_tools.py if it gets killed."""
+    parent = os.getppid()
+
+    def watch():
+        while os.getppid() == parent:
+            time.sleep(1)
+        os._exit(1)
+
+    threading.Thread(target=watch, daemon=True).start()
+
+
+def _fit_causalpy(kwargs, grid):
+    """One CausalPy fit in a worker process, its chains one after another."""
+    from src.python.run_causalpy import run_causalpy
+    config = kwargs["config"]
+    kwargs = {**kwargs, "config": {**config, "sampler": {**config["sampler"], "cores": 1}}}
+    results, alphas = (
+        run_causalpy_with_grid(**kwargs) if grid else (run_causalpy(**kwargs), None)
+    )
+    # Plain objects, so that the main process needn't import CausalPy
+    return [SimpleNamespace(**asdict(r)) for r in results], alphas
+
+
+def _one_thread_per_worker():
+    # Read when a worker loads NumPy or diff-diff, so set them before the workers start
+    for name in ("OMP_NUM_THREADS", "OPENBLAS_NUM_THREADS", "MKL_NUM_THREADS",
+                 "VECLIB_MAXIMUM_THREADS", "RAYON_NUM_THREADS"):
+        os.environ[name] = "1"
+
+
+def _fit_synthdid(kwargs):
+    """One synthdid fit, in a worker process or in this one."""
+    from src.python.run_synthdid import run_synthdid
+    return run_synthdid(**kwargs)
+
+
+def synthdid_pool(workers: int) -> ProcessPoolExecutor:
+    """Processes that stay open and each run one synthdid fit at a time on one core."""
+    _one_thread_per_worker()
+    return ProcessPoolExecutor(
+        workers, mp_context=multiprocessing.get_context("spawn"),
+        initializer=_exit_with_parent,
+    )
+
+
+def causalpy_pool(workers: int) -> ProcessPoolExecutor:
+    """Processes that each run one CausalPy fit at a time on one core.
+
+    Fits can't run in threads of one process: PyMC forks it for every chain,
+    which can deadlock next to other threads.
+    """
+    _one_thread_per_worker()
+    context = multiprocessing.get_context("spawn")
+    numbers = context.Queue()
+    for i in range(workers):
+        numbers.put(i + 1)
+    return ProcessPoolExecutor(
+        workers, mp_context=context,
+        initializer=_start_causalpy_worker, initargs=(numbers,),
+    )
+
+
 def run_geolift_subprocess(
     geolift_df: pd.DataFrame,
     treated_units: list[str],
@@ -226,10 +399,10 @@ def run_geolift_subprocess(
     conformal_type: str | None = None,
     alpha_grid: bool = False,
 ) -> dict:
-    """Run GeoLift as an R subprocess via src/R/run_geolift.R.
+    """Run GeoLift via src/R/run_geolift.R, in an R session that stays open.
 
     method="conformal" (default) is the original study setting; "jackknife+"
-    is the other CI variant (causewise).
+    is the other CI variant.
     """
     with tempfile.NamedTemporaryFile(mode="w", suffix=".csv", delete=False) as tmp_in:
         geolift_df.to_csv(tmp_in.name, index=False)
@@ -255,9 +428,7 @@ def run_geolift_subprocess(
             cmd.extend(["--seed", str(seed)])
         if conformal_type:
             cmd.extend(["--conformal_type", conformal_type])
-        result = subprocess.run(cmd, capture_output=True, text=True, timeout=300)
-
-        if result.returncode != 0:
+        if not r_workers.run(cmd, timeout=300) or not os.path.exists(output_path):
             return {
                 "status": "error",
                 "att_level": None, "att_pct": None,
@@ -280,15 +451,16 @@ def run_r_sc_subprocess(
     treatment_end: int,
     cfg: dict,
     seed: int | None = None,
+    alpha_grid: bool = False,
 ) -> dict:
-    """Run an R synthetic-control wrapper (e.g. synthdid) on the long panel."""
+    """Run an R synthetic-control wrapper (e.g. block placebo) in an R session that stays open."""
     with tempfile.NamedTemporaryFile(mode="w", suffix=".csv", delete=False) as tmp_in:
         long_df.to_csv(tmp_in.name, index=False)
         input_path = tmp_in.name
     output_path = input_path.replace(".csv", "_result.json")
     try:
         cmd = [
-            "Rscript", cfg["script"],
+            *rscript_cmd(cfg["script"], alpha_grid),
             "--input", input_path,
             "--output", output_path,
             "--locations", ",".join(treated_units),
@@ -302,8 +474,7 @@ def run_r_sc_subprocess(
             cmd.extend(["--seed", str(seed)])
         for k, v in (cfg.get("extra_args") or {}).items():
             cmd.extend([f"--{k}", str(v)])
-        result = subprocess.run(cmd, capture_output=True, text=True, timeout=1800)
-        if result.returncode != 0 or not os.path.exists(output_path):
+        if not r_workers.run(cmd, timeout=1800) or not os.path.exists(output_path):
             return {
                 "status": "error",
                 "att_level": None, "att_pct": None,
@@ -327,7 +498,7 @@ def run_causalimpact_subprocess(
     iteration: int = None,
     alpha_grid: bool = False,
 ) -> dict:
-    """Run CausalImpact as an R subprocess via src/R/run_causalimpact.R."""
+    """Run CausalImpact via src/R/run_causalimpact.R, in an R session that stays open."""
     with tempfile.NamedTemporaryFile(mode="w", suffix=".csv", delete=False) as tmp_in:
         ci_df.to_csv(tmp_in.name, index=False)
         input_path = tmp_in.name
@@ -352,9 +523,7 @@ def run_causalimpact_subprocess(
         ]
         if iteration is not None:
             cmd.extend(["--seed", str(iteration)])
-        result = subprocess.run(cmd, capture_output=True, text=True, timeout=300)
-
-        if result.returncode != 0:
+        if not r_workers.run(cmd, timeout=300) or not os.path.exists(output_path):
             return {
                 "status": "error",
                 "att_level": None, "att_pct": None,
@@ -393,6 +562,8 @@ def run_panel(
     grid_path: Path | None = None,
     grid_done: set[tuple] | None = None,
     require_grid: bool = False,
+    cp_pool: ProcessPoolExecutor | None = None,
+    sd_pool: ProcessPoolExecutor | None = None,
 ):
     """Run all tools on one panel. Skips tools already in completed set."""
     grid = grid_path is not None
@@ -444,8 +615,8 @@ def run_panel(
         if v in tools and needs_fit((scenario, effect_label, iteration, v), v)
     ]
     need_sc = [
-        t for t in R_SC_TOOLS
-        if t in tools and needs_fit((scenario, effect_label, iteration, t))
+        t for t in SC_TOOLS
+        if t in tools and needs_fit((scenario, effect_label, iteration, t), t)
     ]
     need_mm = "google_mm" in tools and mm_key not in completed
     need_ci = "causalimpact" in tools and needs_fit(ci_key, "causalimpact")
@@ -468,6 +639,8 @@ def run_panel(
             treatment_time=treatment_start,
             config=cp_config, iteration=iteration,
         )
+        if cp_pool is not None:
+            return cp_pool.submit(_fit_causalpy, kwargs, bool(grid)).result()
         return run_causalpy_with_grid(**kwargs) if grid else (run_causalpy(**kwargs), None)
 
     def _run_gl():
@@ -489,10 +662,20 @@ def run_panel(
         )
 
     def _run_sc(tool):
+        if tool == "synthdid":
+            kwargs = dict(
+                long_df=ci_df, treated_units=treated_units,
+                treatment_start=treatment_start, treatment_end=treatment_end,
+                config=sc_configs[tool],
+            )
+            if sd_pool is not None:
+                return sd_pool.submit(_fit_synthdid, kwargs).result()
+            return _fit_synthdid(kwargs)
         return run_r_sc_subprocess(
             long_df=ci_df, treated_units=treated_units,
             treatment_start=treatment_start, treatment_end=treatment_end,
             cfg=sc_configs[tool], seed=iteration,
+            alpha_grid=grid and tool in ALPHA_GRID_TOOLS,
         )
 
     def _run_ci():
@@ -504,7 +687,7 @@ def run_panel(
         )
 
     with ThreadPoolExecutor(
-        max_workers=3 + len(GEOLIFT_VARIANTS) + len(R_SC_TOOLS)
+        max_workers=3 + len(GEOLIFT_VARIANTS) + len(SC_TOOLS)
     ) as pool:
         cp_future = pool.submit(_run_cp) if need_cp else None
         gl_future = pool.submit(_run_gl) if need_gl else None
@@ -592,7 +775,7 @@ def run_panel(
         gl_ci_lower_level = gl_result.get("ci_lower_level")
         gl_ci_upper_level = gl_result.get("ci_upper_level")
         coverage = (
-            check_coverage(gl_ci_lower_level, gl_ci_upper_level, true_att_level)
+            covers(gl_result, true_att_level)
             if gl_att_level is not None else False
         )
         att_pct_unified = (
@@ -608,6 +791,7 @@ def run_panel(
             "ci_upper": gl_result.get("ci_upper"),
             "ci_lower_level": gl_ci_lower_level,
             "ci_upper_level": gl_ci_upper_level,
+            **open_ends(gl_result),
             "true_att_pct": true_att_pct, "true_att_level": true_att_level,
             "coverage": coverage,
             "significant": gl_result.get("significant", False),
@@ -620,9 +804,8 @@ def run_panel(
         glb_lo = glb_result.get("ci_lower_level")
         glb_hi = glb_result.get("ci_upper_level")
         coverage = (
-            check_coverage(glb_lo, glb_hi, true_att_level)
-            if glb_att_level is not None and glb_lo is not None
-            and glb_hi is not None else False
+            covers(glb_result, true_att_level)
+            if glb_att_level is not None else False
         )
         att_pct_unified = (
             glb_att_level / true_cf_mean
@@ -638,6 +821,7 @@ def run_panel(
             "ci_upper": glb_result.get("ci_upper"),
             "ci_lower_level": glb_lo,
             "ci_upper_level": glb_hi,
+            **open_ends(glb_result),
             "true_att_pct": true_att_pct, "true_att_level": true_att_level,
             "coverage": coverage,
             "significant": glb_result.get("significant", False),
@@ -730,7 +914,7 @@ def main():
             cfg = {**cfg, "r_lib": str(Path(cfg["r_lib"]).resolve())}
         variant_configs[v] = cfg
     sc_configs = {}
-    for t in R_SC_TOOLS:
+    for t in SC_TOOLS:
         if t not in tools:
             continue
         cfg = tools_cfg.get(t)
@@ -758,6 +942,13 @@ def main():
 
     print(f"Scenarios: {[s['scenario'] for s in scenarios]}")
     print(f"Tools: {sorted(tools)}  workers: {cli.workers}")
+
+    cp_pool = None
+    if tools == {"causalpy"} and cli.workers > 1:
+        cp_pool = causalpy_pool(cli.workers)
+    sd_pool = None
+    if tools == {"synthdid"} and cli.workers > 1:
+        sd_pool = synthdid_pool(cli.workers)
 
     total_start = time.time()
     n_processed = 0
@@ -795,6 +986,7 @@ def main():
                     variant_configs=variant_configs, sc_configs=sc_configs,
                     tools=tools, grid_path=grid_path, grid_done=grid_done,
                     require_grid=cli.require_alpha_grid,
+                    cp_pool=cp_pool, sd_pool=sd_pool,
                 )
 
             with ThreadPoolExecutor(max_workers=max(1, cli.workers)) as panel_pool:
@@ -806,6 +998,10 @@ def main():
                             print(f"    {n_processed} panels ({elapsed:.0f}s)",
                                   flush=True)
 
+    for pool in (cp_pool, sd_pool):
+        if pool is not None:
+            pool.shutdown()
+    r_workers.close()
     elapsed = time.time() - total_start
     print(f"\nDone: {n_processed} panels in {elapsed:.0f}s")
 

@@ -1,5 +1,5 @@
 #!/usr/bin/env Rscript
-# GeoLift wrapper (causewise package) — Augmented SC with Ridge + conformal inference
+# GeoLift wrapper (geoliftlocal package) — Augmented SC with Ridge + conformal inference
 #
 # CLI interface:
 #   Rscript run_geolift.R --input panel.csv --output result.json \
@@ -7,9 +7,13 @@
 #     --alpha 0.05 [--method conformal|jackknife+] [--lib <R library dir>]
 #     [--seed N] [--conformal_type block|iid]
 #
-# Uses causewise (github.com/causewise/causewise), the continuation of the
-# GeoLift package by its original author: same functions and arguments, with
-# augsynth's ASCM code built in (no separate augsynth install).
+# Uses geoliftlocal, a changed version of causewise 3.0.1 (GeoLift continued by its
+# original author: same functions and arguments, with augsynth's ASCM code built
+# in). It adds a faster choice of the ridge penalty and goes on searching for
+# the ends of a conformal interval where GeoLift stops. An end that the data
+# don't limit is -Inf or Inf: null in the output, with ci_open_lower or
+# ci_open_upper = true.
+# The intervals of the single test days are not used, so they are not computed.
 # --method defaults to "conformal" (block), the original study setting.
 # --method jackknife+ uses the jackknife+ interval of the ASCM fit.
 # --conformal_type defaults to "block" (study setting). It drives the
@@ -43,9 +47,9 @@ seed <- parse_arg("--seed")
 
 suppressPackageStartupMessages({
   if (!is.null(lib_dir)) {
-    library(causewise, lib.loc = lib_dir)
+    library(geoliftlocal, lib.loc = lib_dir)
   } else {
-    library(causewise)
+    library(geoliftlocal)
   }
   library(jsonlite)
 })
@@ -100,7 +104,8 @@ result_json <- tryCatch({
     ConfidenceIntervals = TRUE,
     method = ci_method,
     conformal_type = conformal_type,
-    stat_test = "Total"
+    stat_test = "Total",
+    DailyConfidenceIntervals = FALSE
   ), message = function(m) {
     if (grepl("Conformal method of Confidence Interval calculation unsuccessful",
               conditionMessage(m), fixed = TRUE)) {
@@ -165,12 +170,16 @@ result_json <- tryCatch({
     ci_method = ci_method,
     conformal_type = conformal_type,
     ci_fallback_jackknife = ci_fallback,
-    package = "causewise",
-    package_version = as.character(packageVersion("causewise")),
-    package_lib = find.package("causewise")
+    package = "geoliftlocal",
+    package_version = as.character(packageVersion("geoliftlocal")),
+    package_lib = find.package("geoliftlocal")
   )
 
-  list(
+  # JSON has no infinity: mark ends that the data don't limit
+  open_ends <- list(ci_open_lower = if (identical(ci_lower_level, -Inf)) TRUE,
+                    ci_open_upper = if (identical(ci_upper_level, Inf)) TRUE)
+
+  c(list(
     status = "success",
     att_level = att_avg,
     att_pct = att_pct,
@@ -182,7 +191,7 @@ result_json <- tryCatch({
     significant = significant,
     diagnostics = diagnostics,
     runtime_seconds = as.numeric(elapsed)
-  )
+  ), Filter(Negate(is.null), open_ends))
 
 }, error = function(e) {
   elapsed <- (proc.time() - start_time)["elapsed"]

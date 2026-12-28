@@ -8,6 +8,7 @@ dependencies = [
     "pymc>=5.10",
     "arviz>=0.15",
     "matched-markets @ git+https://github.com/google/matched_markets.git",
+    "diff-diff==4.4.0",
     "pandas>=2.0",
     "numpy>=1.24",
     "pyarrow>=14.0",

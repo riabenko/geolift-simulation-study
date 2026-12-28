@@ -6,12 +6,21 @@ if (!requireNamespace("remotes", quietly = TRUE)) {
   install.packages("remotes", repos = "https://cloud.r-project.org")
 }
 
-# causewise — GeoLift continued under a new name (same GeoLift() API), with
-# augsynth's ASCM code built in, so augsynth is no longer installed separately
-remotes::install_github("causewise/causewise@e8155fd", upgrade = "never")
-
-# synthdid — synthetic difference-in-differences (not on CRAN), pinned
-remotes::install_github("synth-inference/synthdid@70c1ce3", upgrade = "never")
+# geoliftlocal — a changed version of causewise 3.0.1 (GeoLift continued under a
+# new name, same GeoLift() API, augsynth's ASCM code built in), pinned to a commit
+# of https://github.com/riabenko/causewise. It has C++ code, so it needs a
+# compiler: Xcode command line tools on macOS, Rtools on Windows, r-base-dev on
+# Debian and Ubuntu. Only the four GeoLift methods need it, so a failure here
+# doesn't stop the rest. To install it from a folder, set GEOLIFTLOCAL to it.
+GEOLIFTLOCAL_COMMIT <- "4b96e37cdd038b5c8b7be6fe6e4cb9aaed3ad0f9"
+tryCatch(
+  if (nzchar(Sys.getenv("GEOLIFTLOCAL"))) {
+    remotes::install_local(Sys.getenv("GEOLIFTLOCAL"), upgrade = "never", force = TRUE)
+  } else {
+    remotes::install_github(paste0("riabenko/causewise@", GEOLIFTLOCAL_COMMIT), upgrade = "never")
+  },
+  error = function(e) message("geoliftlocal was not installed: ", conditionMessage(e))
+)
 
 # CausalImpact 1.4.1 — pinned for reproducibility
 # Note: originally specified as 1.2.4 but that version was archived from CRAN.
@@ -48,10 +57,12 @@ for (pkg in c("dplyr", "ggplot2", "ggtext", "patchwork", "labeling")) {
   }
 }
 
-cat("All R packages installed successfully.\n")
-cat("causewise version:", as.character(packageVersion("causewise")), "\n")
+if (requireNamespace("geoliftlocal", quietly = TRUE)) {
+  cat("geoliftlocal version:", as.character(packageVersion("geoliftlocal")), "\n")
+} else {
+  cat("geoliftlocal is NOT installed: the app will run without the four GeoLift methods.\n")
+}
 cat("CausalImpact version:", as.character(packageVersion("CausalImpact")), "\n")
 cat("bsts version:", as.character(packageVersion("bsts")), "\n")
 cat("BoomSpikeSlab version:", as.character(packageVersion("BoomSpikeSlab")), "\n")
-cat("synthdid version:", as.character(packageVersion("synthdid")), "\n")
 cat("zoo version:", as.character(packageVersion("zoo")), "\n")

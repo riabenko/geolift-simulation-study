@@ -1,88 +1,19 @@
-# Comparing Geo-Experiment Tools: A Monte Carlo Simulation Study
+# Comparing geo-experiment methods: a Monte Carlo simulation study
 
-Companion code for [Recast's](https://research.getrecast.com/geolift-sim-study) study comparing four geo-experiment estimation tools — Meta GeoLift, CausalPy, Google Matched Markets, and Google CausalImpact — across realistic stress-test scenarios. The study runs 1,000 Monte Carlo iterations per scenario (32,000 total model fits) using a shared-trend DGP with AR(1) noise, weekly seasonality, and log-normal geo baselines.
+A geo experiment runs a campaign in some markets and estimates its effect from the others. This repository measures how well eight methods do that. It generates panels of daily sales where the true lift is known, runs every method on them, and shows for each one:
 
-The full technical report and executive summary are available on Recast's platforms.
+- **False positive rate:** how often it finds an effect when there is none
+- **Power:** how often it finds a lift that is there
+- **Coverage:** how often its interval contains the true effect
+- **Bias:** how far its estimates are off on average
 
-## Repository Structure
+Experiments are run and viewed in a Shiny app.
 
-```
-geolift-simulation-study/
-├── config/
-│   └── tools.yaml                     # Tool configs equalized at 95% confidence
-├── src/
-│   ├── R/
-│   │   ├── generate_panels.R          # Parameterized DGP panel generation
-│   │   ├── run_geolift.R             # GeoLift wrapper via causewise (augmented SC + conformal / jackknife+)
-│   │   ├── run_causalimpact.R        # CausalImpact wrapper (BSTS)
-│   │   ├── run_synthdid.R            # synthdid wrapper (synthetic DiD, placebo SE)
-│   │   ├── run_block_placebo.R       # GeoLift fit with a block placebo interval
-│   │   └── with_alpha_grid.R         # Runs an R wrapper and adds its interval at other alphas
-│   └── python/
-│       ├── run_tools.py               # Pipeline orchestration (all tools)
-│       ├── run_causalpy.py            # CausalPy wrapper (Bayesian SC)
-│       ├── run_google_mm.py           # Google Matched Markets wrapper (TBR)
-│       ├── compute_att.py             # ATT extraction utilities
-│       └── data_converters.py         # Panel format converters
-├── app/                               # Shiny app that runs the experiments (app/README.md)
-├── analysis/                          # Analysis of the study's own results (not used by the app)
-│   ├── compute_metrics.py             # Coverage, bias, CI width, power/FPR
-│   ├── generate_tables.py             # Markdown result tables
-│   ├── plot_forest.py                 # ATT forest plot (article figure)
-│   ├── plot_ci_gallery.py             # CI gallery plot (article figure)
-│   └── audit_metrics.py              # Independent metrics audit
-├── tests/
-│   ├── test_compute_att.py            # ATT computation unit tests
-│   └── test_data_converters.py        # Data format converter unit tests
-├── results/
-│   ├── raw/results.jsonl              # Per-iteration results (32,000 records)
-│   └── aggregated/                    # Summary tables (CSV + markdown)
-├── figures/                           # Generated plots (PNG)
-├── environment/
-│   └── install_packages.R             # R dependency bootstrapping
-├── VERSIONS.md                        # Tool & dependency version manifest
-├── renv.lock                          # R package versions of the original study
-├── pyproject.toml                     # Python dependencies
-└── requirements.txt                   # Frozen Python dependencies (exact versions)
-```
+This is a fork of the companion code for [Recast's study](https://research.getrecast.com/geolift-sim-study) of Meta GeoLift, CausalPy, Google Matched Markets and Google CausalImpact ([getrecast/geolift-simulation-study](https://github.com/getrecast/geolift-simulation-study)). The fork adds the app, scenarios A5 to A7, a range of lifts, three more GeoLift intervals and synthetic difference-in-differences. It also [changes some settings](#differences-from-the-original-study), so its results don't have to match the published ones.
 
-### Script Reference
+## Quick start
 
-| Script | Purpose |
-|--------|---------|
-| `src/R/generate_panels.R` | Parameterized DGP — generates synthetic geo-level panels with shared trend, AR(1) noise, weekly seasonality, and log-normal baselines. Outputs parquet files per scenario/effect/iteration. |
-| `src/python/run_tools.py` | Method runner — started by the app; feeds each panel to the chosen methods and writes one result per fit to JSONL, so an interrupted run can continue. |
-| `src/python/run_causalpy.py` | CausalPy wrapper — Bayesian SC with Dirichlet prior, convergence monitoring (rhat/ESS), retry logic. Extracts posterior predictive (y_hat). |
-| `src/python/run_google_mm.py` | Google Matched Markets wrapper — TBR regression via `matched_markets` package. Deterministic (OLS). |
-| `src/R/run_geolift.R` | GeoLift wrapper — Augmented SC (Ridge) via the causewise package; block conformal by default, iid conformal or jackknife+ via `--method` / `--conformal_type`. Called as R subprocess. |
-| `src/R/run_causalimpact.R` | CausalImpact wrapper — BSTS (local level + spike-and-slab). Called as R subprocess. |
-| `src/R/run_synthdid.R` | synthdid wrapper — synthetic difference-in-differences with a placebo-SE interval. Called as R subprocess. |
-| `src/R/run_block_placebo.R` | Block placebo wrapper — GeoLift's ASCM fit (via causewise) with an interval from held-out pre-period blocks. Called as R subprocess. |
-| `src/R/with_alpha_grid.R` | Runs `run_geolift.R` or `run_causalimpact.R` unchanged and adds the interval at a grid of alphas. Used by the Shiny app. |
-| `src/python/compute_att.py` | ATT normalization — computes true ATT from DGP counterfactuals, checks coverage on level-scale CIs. |
-| `src/python/data_converters.py` | Format converters — transforms canonical long-format panels to CausalPy (wide), Google MM (TBR), and GeoLift (location/date/Y) formats. |
-| `analysis/compute_metrics.py` | Aggregates raw JSONL results into per-cell metrics: ATT, bias, coverage, FNR, FPR, CI width. |
-| `analysis/generate_tables.py` | Generates markdown and CSV result tables per scenario from aggregated metrics. |
-| `analysis/plot_forest.py` | ATT forest plot — article figure showing point estimates and CIs across tools and scenarios. |
-| `analysis/plot_ci_gallery.py` | CI gallery — article figure showing credible/confidence interval bands for sampled iterations. |
-| `analysis/audit_metrics.py` | Recomputes every metric from the raw results and compares it with `metrics.csv`. |
-
-The `analysis/` scripts read the study's own results in `results/`, not the app's.
-
-### How it works
-
-The app writes synthetic panels with `src/R/generate_panels.R`, then starts `src/python/run_tools.py`, which feeds each panel to the chosen methods and stores one result per fit. The app computes coverage and power from the stored results.
-
-## Running experiments
-
-Experiments are run through the Shiny app in `app/`: choose scenarios, lift, number of datasets, methods and alpha, generate the panels, run the methods, and see coverage and power.
-
-### Prerequisites
-
-- Python 3.12
-- R 4.x
-
-### Setup
+You need Python 3.12, R 4.x and a C++ compiler: Xcode command line tools on macOS, Rtools on Windows, `r-base-dev` on Debian and Ubuntu.
 
 ```bash
 git clone https://github.com/riabenko/geolift-simulation-study.git
@@ -95,83 +26,126 @@ python3.12 -m venv .venv
 
 # R packages
 R_PROFILE_USER=/dev/null Rscript environment/install_packages.R
-```
 
-### Start the app
-
-From the repository root:
-
-```bash
+# Start the app
 R_PROFILE_USER=/dev/null Rscript -e 'shiny::runApp("app", launch.browser = TRUE)'
 ```
 
 `R_PROFILE_USER=/dev/null` skips the repository's `.Rprofile`, which expects an renv library that this setup doesn't use.
 
-See [app/README.md](app/README.md) for storage and reuse, alpha, options and a CausalPy fix for macOS.
+In the app, choose scenarios, lifts, the number of datasets and methods, then press **Generate panels** and **Evaluate methods**. [app/README.md](app/README.md) covers the options, storage and a CausalPy fix for macOS.
 
-### Where results are stored
+### The geoliftlocal package
 
-The app keeps its panels and results in `data/` (not committed) and reuses them whenever the settings match, also when the number of datasets grows.
+The four GeoLift methods need the R package geoliftlocal, which is not part of this repository. The script above installs it from [riabenko/causewise](https://github.com/riabenko/causewise), at the commit the app was tested with. It is what needs the C++ compiler. To install only this package:
 
-The study's own results for A1–A4 are committed in `results/raw/results.jsonl`, with summary tables in `results/aggregated/` and figures in `figures/`. The app reuses them where the settings match. It never changes them.
+```bash
+R_PROFILE_USER=/dev/null Rscript -e 'remotes::install_github("riabenko/causewise@4b96e37cdd038b5c8b7be6fe6e4cb9aaed3ad0f9")'
+```
 
-### Tests
+Without it the app still starts and runs the other four methods. The GeoLift methods are then left out, including their stored results, and the Methods panel says why.
+
+## Design
+
+Each dataset has daily sales of 21 markets, one of them the test market, for 90 days before the test and 15 test days. Market sizes are log-normal. All markets share a trend of 0.1% a day and a weekly pattern, and each has its own AR(1) noise. The scenarios change one thing at a time, except A7, which changes two:
+
+| Scenario | Name | What differs from A1 |
+|----------|------|-------------|
+| A1 | Textbook | Nothing: the baseline |
+| A2 | Outlier (5x) | The test market is 5 times larger, so no mix of controls reaches its level |
+| A3 | Small donor pool | 9 control markets instead of 20 |
+| A4 | Short pre-period | 30 days before the test instead of 90 |
+| A5 | 50:50 test:control | 20 test and 20 control markets; the test markets are the 20 closest to the median |
+| A6 | Varying trends | Every market has its own trend, drawn per dataset between −0.1% and +0.1% a day |
+| A7 | Strong autocorrelation | No trend, and an autocorrelation of 0.9 instead of 0.3: noise of the same size that drifts for weeks |
+
+They are defined in `src/R/generate_panels.R`.
+
+The app's defaults, all of which can be changed:
+
+- **Lifts:** 0 to 7.5% in steps of 2.5%. Results at 0% give the false positive rate, the others the power curve.
+- **Datasets:** 200 per scenario and lift. Dataset *i* is the same at every lift, apart from the lift itself.
+- **Alpha:** 0.1, that is 90% intervals. Methods are fitted at 0.05, and results at any alpha from 0.005 to 0.3 (in steps of 0.005) come from the same fits.
+
+## Methods
+
+| Method | In one line |
+|------|--------|
+| GeoLift · block conformal | Synthetic control with ridge correction; interval from shifting the days in time |
+| GeoLift · iid conformal | Same estimate; interval from shuffling the days at random |
+| GeoLift · jackknife+ | Same estimate; interval from leaving out one day at a time |
+| GeoLift · block placebo | Control markets rescaled first; interval from an AR(1) model of the errors on held-out blocks of days |
+| CausalImpact | Bayesian structural time series with the control markets as predictors |
+| CausalPy | Bayesian synthetic control |
+| TBR (Matched Markets) | Regression of the test group's sales on the control group's |
+| Synthetic difference-in-differences | Difference-in-differences with weights on markets and days; not available in A5 |
+
+**[METHODS.md](METHODS.md)** describes each one, with its software and settings. The app shows the same file under **Details**, so that is the file to edit when a method changes. The settings themselves are in `config/tools.yaml`, and [VERSIONS.md](VERSIONS.md) lists package versions.
+
+## How the methods are compared
+
+All methods are fitted at 95% confidence. The following choices ensure that result differences reflect estimator methodology, not pipeline artifacts:
+
+| Decision | Choice | Rationale |
+|----------|--------|-----------|
+| Significance test | CI exclusion (all tools) | Two-sided: reject if CI excludes zero. The app uses the interval of the effect in sales units (level) for every method. CausalPy's stored `significant` field comes from its percent interval, which can disagree near zero, so the app doesn't use it. GeoLift's conformal p-value is recorded but not used for FPR/FNR. |
+| CI width metric | Level-scale (absolute units) | Avoids confound from different counterfactual denominators across tools. |
+| Coverage | Level-scale CIs vs true ATT | Computed identically for all tools in `compute_att.py`. |
+| ATT % | Unified denominator (true counterfactual) | All tools use the same denominator for ATT%, not their own estimated counterfactual. |
+| Conformal inference | Block and iid permutations (GeoLift), as separate methods | Block is deterministic and preserves the temporal dependence of the AR(1) noise; iid is GeoLift's default. |
+| Random seeds | One per dataset (CausalPy, CausalImpact, iid conformal) | Reproducible fits. The other methods are deterministic. |
+| Convergence monitoring | CausalPy only (rhat/ESS gating) | Each tool is used according to its ecosystem's best practices. CausalImpact uses bsts defaults (niter=2000) without post-hoc convergence filtering. |
+
+## Results
+
+**The app's panels and results are not in this repository.** The app keeps them in `data/` on your computer, in a folder per scenario and lift. It reuses them whenever the settings match, also when the number of datasets grows, so a run that was stopped continues where it ended.
+
+**The original study's results are.** They cover A1 to A4 at 0% and 7.5% lift with 1,000 datasets each (32,000 fits): `results/raw/results.jsonl`, with summary tables in `results/aggregated/` and figures in `figures/`. The `analysis/` scripts read these, not the app's. The app reuses the ones whose settings still match and never changes them.
+
+## Differences from the original study
+
+- **geoliftlocal.** GeoLift runs through geoliftlocal, a changed version of [causewise](https://github.com/causewise/causewise) 3.0.1 (`e8155fd`), GeoLift's continuation under a new name with augsynth built in. It adds a faster ridge step and solver setup, a wider search for the ends of conformal intervals and block placebo intervals (with some C++ code, so installing it needs a compiler), and can skip the unused intervals of single days. It is on [riabenko/causewise](https://github.com/riabenko/causewise), and `environment/install_packages.R` installs it. The original results used GeoLift `4d2afd4` with augsynth `65c5a6f`; causewise differs from that at about the 1e-6 level.
+- **A5 seeds and ATT scale.** A5, A6 and A7 are appended after A4, so A1–A4 stay byte-identical to the original study's panels. With several treated geos, CausalImpact models the treated geos' average and Google MM divides its group total by the number of treated geos, so every tool reports a per-geo, per-period ATT.
+- **A6 trends.** Each geo's daily growth rate is uniform on `trend_slope` ± `trend_slope_range`, 0 ± 0.001 in `src/R/generate_panels.R`. From the average pre-period day to the average test day a geo changes by about −5% to +5%; in A1 all geos grow by 5%. A different range gets its own data folder in the app.
+- **A7 noise.** `autocorrelation = 0.9` in the scenario's entry in `src/R/generate_panels.R`; another value gets its own data folder. The daily innovations are scaled down (SD 0.457 instead of 1) so the noise has the same long-run size as in A1, and day 1 is drawn at that size. Only its persistence differs: about half of a deviation is left after a week, against 30% after one day in A1.
+- **GeoLift variants** share the point estimate; only the interval differs. `geolift_iid` is seeded per iteration. When conformal finds no interval, GeoLift silently switches to jackknife+; the wrapper records this as `ci_fallback_jackknife`.
+- **CausalPy** treats the first test day as part of the test. The original script left it out of the effect and counted it as a day before the test when scaling the data, so the app doesn't reuse the original CausalPy results.
+
+## Repository structure
+
+```
+geolift-simulation-study/
+├── METHODS.md                     # What each method does and its settings (shown in the app)
+├── VERSIONS.md                    # Package versions
+├── app/                           # The Shiny app, its tests and its README
+├── config/tools.yaml              # Settings of every method
+├── src/
+│   ├── R/
+│   │   ├── generate_panels.R      # Generates the datasets; scenario definitions
+│   │   ├── run_geolift.R          # GeoLift: block conformal, iid conformal, jackknife+
+│   │   ├── run_block_placebo.R    # GeoLift: block placebo
+│   │   ├── run_causalimpact.R     # CausalImpact
+│   │   ├── with_alpha_grid.R      # Adds a method's interval at the other alphas
+│   │   └── worker.R               # Keeps R sessions open between fits
+│   └── python/
+│       ├── run_tools.py           # Runs the chosen methods on each dataset, one result per fit
+│       ├── run_causalpy.py        # CausalPy
+│       ├── run_google_mm.py       # TBR
+│       ├── run_synthdid.py        # Synthetic difference-in-differences
+│       ├── compute_att.py         # True effects and coverage
+│       └── data_converters.py     # Data formats of the packages
+├── tests/                         # Python tests
+├── environment/install_packages.R # Installs the R packages
+├── requirements.txt               # Exact Python packages
+├── pyproject.toml                 # Python project
+├── results/, figures/, analysis/  # The original study's results and their analysis
+└── renv.lock                      # R packages of the original study
+```
+
+## Tests
 
 ```bash
 R_PROFILE_USER=/dev/null Rscript app/test_app.R 3 4 ci,tbr   # the app, with two fast methods
 .venv/bin/python -m pip install pytest
-.venv/bin/python -m pytest tests                             # ATT and data conversion
+.venv/bin/python -m pytest tests                             # wrappers, data conversion, METHODS.md
 ```
-
-## Scenarios
-
-| Scenario | Name | Stress Test |
-|----------|------|-------------|
-| A1 | Textbook | Clean data, well-behaved donor pool (baseline) |
-| A2 | Outlier (5x) | Treated geo inflated 5x — convex hull violation |
-| A3 | Small donor pool | 10 total geos (1 treated + 9 controls) — sparse pool |
-| A4 | Short pre-treatment | 30 pre-treatment days instead of 90 — data scarcity |
-| A5 | 20 vs 20 | A1 with 20 treated + 20 control geos (treated = the 20 geos closest to the median) — multi-geo test |
-
-Each scenario is run under two effect conditions: *null* (0%, for false positive rate calibration) and *effect* (7.5% lift, for power and bias assessment).
-
-## Tools
-
-| Tool | Method | Implementation |
-|------|--------|----------------|
-| Meta GeoLift (causewise) | Augmented Synthetic Control (Ridge + conformal inference) | R package `causewise` via subprocess |
-| CausalPy | Bayesian Synthetic Control (Dirichlet-weighted) | Python, PyMC backend |
-| Google Matched Markets | Time-Based Regression (TBR) | Python package |
-| Google CausalImpact | BSTS (local level + spike-and-slab regression) | R package via subprocess |
-| Meta GeoLift (jackknife+) | Same as Meta GeoLift, CI from `method = "jackknife+"` | R package via subprocess |
-| Meta GeoLift (iid conformal) | Same as Meta GeoLift, `conformal_type = "iid"` (GeoLift default) | R package via subprocess |
-| synthdid | Synthetic difference-in-differences, placebo SE (100 replications) | R package (GitHub) via subprocess |
-| Meta GeoLift (block placebo) | Same fit as Meta GeoLift; CI = ATT ± t(df) × RMS of placebo effects from held-out pre-period blocks | R (causewise) via subprocess |
-
-All tools are configured at 95% confidence for fair comparison; the app can also show other levels. See `config/tools.yaml` for full configuration details.
-
-## Configuration
-
-Tool configurations are defined in `config/tools.yaml` — tool versions, hyperparameters, and inference settings. Scenario definitions are in `src/R/generate_panels.R`.
-
-## Equalization Protocol
-
-All tools are configured at 95% confidence for fair comparison. The following choices ensure that result differences reflect estimator methodology, not pipeline artifacts:
-
-| Decision | Choice | Rationale |
-|----------|--------|-----------|
-| Significance test | CI exclusion (all tools) | Two-sided: reject if CI excludes zero. GeoLift's conformal p-value is recorded but not used for FPR/FNR. |
-| CI width metric | Level-scale (absolute units) | Avoids confound from different counterfactual denominators across tools. |
-| Coverage | Level-scale CIs vs true ATT | Computed identically for all tools in `compute_att.py`. |
-| ATT % | Unified denominator (true counterfactual) | All tools use the same denominator for ATT%, not their own estimated counterfactual. |
-| Conformal inference | Block permutations (GeoLift) | Deterministic; preserves temporal dependence from AR(1) DGP. |
-| MCMC seeding | Per-iteration seed (CausalPy, CausalImpact) | Bitwise reproducibility. Google MM is deterministic (OLS). GeoLift block conformal is deterministic. |
-| Convergence monitoring | CausalPy only (rhat/ESS gating) | Each tool is used according to its ecosystem's best practices. CausalImpact uses bsts defaults (niter=2000) without post-hoc convergence filtering. |
-
-## Notes on scenario A5 and the added tools
-
-- **causewise.** GeoLift runs through [causewise](https://github.com/causewise/causewise) 3.0.1 (`e8155fd`), GeoLift's continuation under a new name with augsynth built in. The original results used GeoLift `4d2afd4` with augsynth `65c5a6f`; the two differ at about the 1e-6 level.
-- **A5 seeds and ATT scale.** A5 is appended after A4, so A1–A4 regenerate byte-identically. With several treated geos, CausalImpact models the treated geos' average and Google MM divides its group total by the number of treated geos, so every tool reports a per-geo, per-period ATT.
-- **GeoLift variants** share the point estimate; only the interval differs. `geolift_iid` is seeded per iteration. When conformal finds no interval, GeoLift silently switches to jackknife+; the wrapper records this as `ci_fallback_jackknife`.
-- **synthdid** is n/a in A5: its placebo SE needs more control geos than treated geos.
-- **Block placebo** refits GeoLift's model with each test-length block of the pre-period held out; df = floor(pre days / test days) − 1. It needs df ≥ 2, so it is n/a in A4 (30 pre days, 15 test days).

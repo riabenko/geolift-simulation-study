@@ -68,7 +68,8 @@ def run_causalpy(
 
     # Standardize using pre-treatment statistics so CausalPy's default
     # HalfNormal(sigma=1) prior on observation noise is well-scaled.
-    pre_mask = wide_df.index <= treatment_time
+    # treatment_time is the first test day, as in CausalPy.
+    pre_mask = wide_df.index < treatment_time
     means = wide_df.loc[pre_mask].mean()
     stds = wide_df.loc[pre_mask].std()
     stds = stds.replace(0, 1)
@@ -96,6 +97,10 @@ def run_causalpy(
             "draws": draws, "tune": warmup, "chains": chains,
             "target_accept": target_accept, "progressbar": False,
         }
+        # Processes for the chains (PyMC's default is one per chain, up to 4).
+        # Each chain has its own seed, so this doesn't change the results.
+        if sampler_cfg.get("cores"):
+            sample_kwargs["cores"] = sampler_cfg["cores"]
         if iteration is not None:
             sample_kwargs["random_seed"] = iteration
         try:
@@ -165,7 +170,7 @@ def run_causalpy(
     treated_stds = np.array([float(stds[u]) for u in treated_units])
 
     # Observed post-treatment data on original scale (for ATT%)
-    post_mask = wide_df.index > treatment_time
+    post_mask = wide_df.index >= treatment_time
     obs_post = wide_df.loc[post_mask, treated_units].values  # (n_post, n_treated)
     obs_mean = float(obs_post.mean())
 

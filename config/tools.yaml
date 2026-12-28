@@ -36,13 +36,15 @@ google_mm:
   use_cooldown: false
 
 geolift:
-  # causewise is GeoLift continued under a new name by its original author:
-  # same GeoLift() function and arguments, with augsynth's ASCM code built in.
-  # (Earlier study results used GeoLift 2.7.5 @ 4d2afd4 + augsynth @ 65c5a6f;
-  # causewise matches newer augsynth, which can differ at the 1e-6 level.)
-  package: "causewise"
-  version: "3.0.1"
-  commit: "e8155fd"      # causewise/causewise (GitHub)
+  # geoliftlocal is a changed version of causewise 3.0.1 (e8155fd), GeoLift continued
+  # by its original author: same GeoLift() function and arguments, with a faster
+  # ridge step and solver setup and a wider search for the ends of conformal intervals. It gives
+  # the same intervals, so results stored with causewise are reused: see
+  # app/equivalent_settings.json.
+  # (The original study results used GeoLift 2.7.5 @ 4d2afd4 + augsynth @ 65c5a6f.)
+  package: "geoliftlocal"
+  version: "3.0.1.9000"
+  commit: "4b96e37"      # riabenko/causewise (GitHub)
   method: "Augmented SC (Ridge + conformal)"
   alpha: 0.05  # -> 95% confidence
   call_via: "subprocess"
@@ -63,11 +65,11 @@ causalimpact:
 geolift_jackknife:
   # Same model as `geolift` (Ridge ASCM, alpha 0.05, stat_test Total, no
   # covariates, other arguments at defaults); CIs from jackknife+ instead of
-  # block conformal. Runs on causewise, like `geolift` (no r_lib needed).
+  # block conformal. Runs on geoliftlocal, like `geolift` (no r_lib needed).
   # Significance = CI excludes 0 (the jackknife+ CI itself is deterministic).
-  package: "causewise"
-  version: "3.0.1"
-  commit: "e8155fd"
+  package: "geoliftlocal"
+  version: "3.0.1.9000"
+  commit: "4b96e37"
   method: "Augmented SC (Ridge + jackknife+)"
   ci_method: "jackknife+"
   # conformal_type only affects GeoLift's p-value here (not the CI, not
@@ -84,10 +86,10 @@ geolift_iid:
   # covariates, other arguments at defaults) with conformal CIs, but
   # conformal_type = "iid" (GeoLift's default) instead of "block".
   # iid permutations are random, so each panel is seeded with its iteration.
-  # causewise, like `geolift`. Significance = CI excludes 0.
-  package: "causewise"
-  version: "3.0.1"
-  commit: "e8155fd"
+  # geoliftlocal, like `geolift`. Significance = CI excludes 0.
+  package: "geoliftlocal"
+  version: "3.0.1.9000"
+  commit: "4b96e37"
   method: "Augmented SC (Ridge + iid conformal)"
   ci_method: "conformal"
   conformal_type: "iid"
@@ -97,31 +99,31 @@ geolift_iid:
   script: "src/R/run_geolift.R"
 
 synthdid:
-  # Synthetic difference-in-differences (Arkhangelsky et al. 2021).
-  version: "0.0.9"
-  commit: "70c1ce3"      # synth-inference/synthdid (GitHub; not on CRAN)
-  method: "Synthetic DiD (placebo SE)"
-  # Placebo SEs need more control geos than treated geos, so synthdid
-  # returns an error (reported as n/a) in A5 (20 treated vs 20 control).
+  # Synthetic difference-in-differences (Arkhangelsky et al. 2021), fitted with
+  # diff-diff's SyntheticDiD. Its estimates equal those of the R package synthdid
+  # (0.0.9, 70c1ce3), which was used before 2026-12-28.
+  package: "diff-diff"
+  version: "4.4.0"       # PyPI
+  method: "Synthetic DiD (placebo SE, each control once)"
+  # One placebo fit per control market, no random draws. n/a in A5, which has
+  # 20 treated geos: the wrapper takes one.
   alpha: 0.05            # CI = ATT +/- 1.96 * placebo SE
-  seed: "iteration"
-  call_via: "subprocess"
-  script: "src/R/run_synthdid.R"
-  # Optional: r_lib: "<dir>" to load synthdid from a separate R library.
-  extra_args:
-    replications: 100    # placebo replications (package default is 200; halved for runtime)
+  placebo: "each control once"
 
-geolift_block_placebo:
-  # Same ASCM fit as `geolift` (Ridge, scm = TRUE, fixedeff = TRUE, via the
-  # augsynth code in causewise), so the point estimate matches GeoLift's.
-  # Interval: hold out each test-length block of the pre-period, refit, and
-  # record the mean placebo effect e_s; CI = ATT +/- qt(1 - alpha/2, df) *
-  # RMS(e), df = floor(pre_days / L) - 1. Needs df >= 2, so A4 (30 pre days,
-  # L = 15) is n/a. Deterministic. Significance = CI excludes 0.
-  package: "causewise"
-  version: "3.0.1"
-  commit: "e8155fd"
-  method: "Augmented SC (Ridge + block placebo, t x RMS)"
+geolift_block_placebo_ar:
+  # Same ASCM fit as `geolift` (Ridge, scm = TRUE, fixedeff = TRUE), but each
+  # control market is first rescaled to the treated markets' pre-period average.
+  # Interval: geoliftlocal's method "block_placebo". Blocks of pre-period days are
+  # held out in turn and the model refitted; an AR(1) model of its daily errors on
+  # them gives the interval. Blocks have 15 days, 5 in A4 (a sixth of the
+  # pre-period at most). Deterministic. Significance = CI excludes 0.
+  # Until 2026-12-28 there were two methods with a t interval on the blocks'
+  # average errors, geolift_block_placebo (not rescaled) and
+  # geolift_block_placebo_scaled; their stored results are kept but not used.
+  package: "geoliftlocal"
+  version: "3.0.1.9000"
+  commit: "4b96e37"
+  method: "Augmented SC (Ridge, rescaled controls + block placebo, AR(1) errors)"
   alpha: 0.05
   call_via: "subprocess"
   script: "src/R/run_block_placebo.R"
