@@ -8,11 +8,10 @@ if (!requireNamespace("remotes", quietly = TRUE)) {
 
 # geoliftlocal — a changed version of causewise 3.0.1 (GeoLift continued under a
 # new name, same GeoLift() API, augsynth's ASCM code built in), pinned to a commit
-# of https://github.com/riabenko/causewise. It has C++ code, so it needs a
-# compiler: Xcode command line tools on macOS, Rtools on Windows, r-base-dev on
-# Debian and Ubuntu. Only the four GeoLift methods need it, so a failure here
-# doesn't stop the rest. To install it from a folder, set GEOLIFTLOCAL to it.
-GEOLIFTLOCAL_COMMIT <- "4b96e37cdd038b5c8b7be6fe6e4cb9aaed3ad0f9"
+# of https://github.com/riabenko/causewise. Only the four GeoLift methods need it,
+# so a failure here doesn't stop the rest. To install it from a folder, set
+# GEOLIFTLOCAL to it.
+GEOLIFTLOCAL_COMMIT <- "ddf7389c4d57041180fe4c1d99a120da56e01bf0"
 tryCatch(
   if (nzchar(Sys.getenv("GEOLIFTLOCAL"))) {
     remotes::install_local(Sys.getenv("GEOLIFTLOCAL"), upgrade = "never", force = TRUE)

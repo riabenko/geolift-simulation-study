@@ -106,7 +106,7 @@ data/<scenario>_<hash>/          hash of the scenario's data settings
   `params.json` entry names the settings it was started with.
 - **GeoLift methods** run on geoliftlocal, from
   [riabenko/causewise](https://github.com/riabenko/causewise) at commit
-  `4b96e37cdd038b5c8b7be6fe6e4cb9aaed3ad0f9`. After changing it in a way that
+  `ddf7389c4d57041180fe4c1d99a120da56e01bf0`. After changing it in a way that
   changes intervals, use Re-evaluate.
 - **Intervals of single test days** aren't used here and aren't computed
   (`DailyConfidenceIntervals = FALSE`), which makes the fits faster.

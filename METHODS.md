@@ -4,7 +4,7 @@ Every method estimates the average effect per test market and day over the 15 te
 
 The default alpha is 0.1 (90% intervals). The app can show results at any alpha from 0.005 to 0.3, in steps of 0.005, without new fits: every fit stores what is needed for all of them.
 
-The GeoLift methods use the R package geoliftlocal 3.0.1.9000, from [riabenko/causewise](https://github.com/riabenko/causewise) at commit `4b96e37cdd038b5c8b7be6fe6e4cb9aaed3ad0f9`. It is a changed version of [causewise](https://github.com/causewise/causewise) 3.0.1, the continuation of GeoLift, and includes augsynth's code for the model.
+The GeoLift methods use the R package geoliftlocal 3.0.1.9000, from [riabenko/causewise](https://github.com/riabenko/causewise) at commit `ddf7389c4d57041180fe4c1d99a120da56e01bf0`. It is a changed version of [causewise](https://github.com/causewise/causewise) 3.0.1, the continuation of GeoLift, and includes augsynth's code for the model.
 
 ## GeoLift · block conformal
 
@@ -53,7 +53,7 @@ For the interval, blocks of pre-test days are held out in turn and the model is 
 
 | Setting | Value |
 |---|---|
-| Software | geoliftlocal, `GeoLift(method = "block_placebo")`, with the refits in C++ |
+| Software | geoliftlocal, `GeoLift(method = "block_placebo")` |
 | Model | As for block conformal |
 | Rescaled controls | Yes (`scale_controls = TRUE`) |
 | Ridge penalty | As for block conformal, and chosen again in every refit |

@@ -1,23 +1,27 @@
 {
-  "note": "Method settings that were checked to give the same results as earlier ones: new hash -> earlier hash (hashes as in app.R). Results of both go into the earlier hash's files. 2026-12-27: geoliftlocal 3.0.1.9000 (9715b58) instead of causewise 3.0.1 with a faster ridge step and a wider interval search. 2026-12-27, all GeoLift methods: geoliftlocal f9b5942, a faster solver setup with the same results. geolift_iid: fits stored before 09:22 on 2026-12-27 used other random draws (from before DailyConfidenceIntervals = FALSE), so they match newer ones only up to random draws (1 of 120 checked changed significance); they are kept. 2026-12-28, all GeoLift methods: geoliftlocal 4b96e37 on GitHub (riabenko/causewise), the same code as the local commits before it. 2026-12-29, synthdid: also takes several test markets; with one, the results are the same.",
+  "note": "Method settings that were checked to give the same results as earlier ones: new hash -> earlier hash (hashes as in app.R). Results of both go into the earlier hash's files. 2026-12-27: geoliftlocal 3.0.1.9000 (9715b58) instead of causewise 3.0.1 with a faster ridge step and a wider interval search. 2026-12-27, all GeoLift methods: geoliftlocal f9b5942, a faster solver setup with the same results. geolift_iid: fits stored before 09:22 on 2026-12-27 used other random draws (from before DailyConfidenceIntervals = FALSE), so they match newer ones only up to random draws (1 of 120 checked changed significance); they are kept. 2026-12-28, all GeoLift methods: geoliftlocal 4b96e37 on GitHub (riabenko/causewise), the same code as the local commits before it. 2026-12-29, all GeoLift methods: geoliftlocal ddf7389, block placebo refits in plain R instead of C++; on 450 datasets (A1-A9) its intervals differ by less than 1e-14 of their width and no decision changes, and the other three methods give exactly the same results. 2026-12-29, synthdid: also takes several test markets; with one, the results are the same.",
   "methods": {
     "geolift": {
       "2469971c": "03aaadd2",
       "6933c3a1": "03aaadd2",
-      "bff25f39": "03aaadd2"
+      "bff25f39": "03aaadd2",
+      "274b159c": "03aaadd2"
     },
     "geolift_iid": {
       "8c2a8e97": "9e044f1a",
       "4a70ef30": "9e044f1a",
-      "a6f95396": "9e044f1a"
+      "a6f95396": "9e044f1a",
+      "f6923a39": "9e044f1a"
     },
     "geolift_jackknife": {
       "2e69e62f": "aa388876",
       "a634af9a": "aa388876",
-      "f22f7e77": "aa388876"
+      "f22f7e77": "aa388876",
+      "25a135ae": "aa388876"
     },
     "geolift_block_placebo_ar": {
-      "130c6a49": "8ac0f106"
+      "130c6a49": "8ac0f106",
+      "2a62fd05": "8ac0f106"
     },
     "synthdid": {
       "130b8737": "63baace7"

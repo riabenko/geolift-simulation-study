@@ -44,7 +44,7 @@ geolift:
   # (The original study results used GeoLift 2.7.5 @ 4d2afd4 + augsynth @ 65c5a6f.)
   package: "geoliftlocal"
   version: "3.0.1.9000"
-  commit: "4b96e37"      # riabenko/causewise (GitHub)
+  commit: "ddf7389"      # riabenko/causewise (GitHub)
   method: "Augmented SC (Ridge + conformal)"
   alpha: 0.05  # -> 95% confidence
   call_via: "subprocess"
@@ -70,7 +70,7 @@ geolift_jackknife:
   # Significance = CI excludes 0 (the jackknife+ CI itself is deterministic).
   package: "geoliftlocal"
   version: "3.0.1.9000"
-  commit: "4b96e37"
+  commit: "ddf7389"
   method: "Augmented SC (Ridge + jackknife+)"
   ci_method: "jackknife+"
   # conformal_type only affects GeoLift's p-value here (not the CI, not
@@ -90,7 +90,7 @@ geolift_iid:
   # geoliftlocal, like `geolift`. Significance = CI excludes 0.
   package: "geoliftlocal"
   version: "3.0.1.9000"
-  commit: "4b96e37"
+  commit: "ddf7389"
   method: "Augmented SC (Ridge + iid conformal)"
   ci_method: "conformal"
   conformal_type: "iid"
@@ -125,7 +125,7 @@ geolift_block_placebo_ar:
   # geolift_block_placebo_scaled; their stored results are kept but not used.
   package: "geoliftlocal"
   version: "3.0.1.9000"
-  commit: "4b96e37"
+  commit: "ddf7389"
   method: "Augmented SC (Ridge, rescaled controls + block placebo, AR(1) errors)"
   alpha: 0.05
   call_via: "subprocess"

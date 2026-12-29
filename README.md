@@ -13,7 +13,7 @@ This is a fork of the companion code for [Recast's study](https://research.getre
 
 ## Quick start
 
-You need Python 3.12, R 4.x and a C++ compiler: Xcode command line tools on macOS, Rtools on Windows, `r-base-dev` on Debian and Ubuntu.
+You need Python 3.12 and R 4.x. CausalPy also needs a C++ compiler, because PyTensor compiles its model: Xcode command line tools on macOS, Rtools on Windows, `r-base-dev` on Debian and Ubuntu.
 
 ```bash
 git clone https://github.com/riabenko/geolift-simulation-study.git
@@ -35,10 +35,10 @@ In the app, choose scenarios, lifts, the number of datasets and methods, then pr
 
 ### The geoliftlocal package
 
-The four GeoLift methods need the R package geoliftlocal, which is not part of this repository. The script above installs it from [riabenko/causewise](https://github.com/riabenko/causewise), at the commit the app was tested with. It is what needs the C++ compiler. To install only this package:
+The four GeoLift methods need the R package geoliftlocal, which is not part of this repository. The script above installs it from [riabenko/causewise](https://github.com/riabenko/causewise), at the commit the app was tested with. It is plain R code, so it needs no compiler. To install only this package:
 
 ```bash
-Rscript -e 'remotes::install_github("riabenko/causewise@4b96e37cdd038b5c8b7be6fe6e4cb9aaed3ad0f9")'
+Rscript -e 'remotes::install_github("riabenko/causewise@ddf7389c4d57041180fe4c1d99a120da56e01bf0")'
 ```
 
 Without it the app still starts and runs the other four methods. The GeoLift methods are then left out, including their stored results, and the Methods panel says why.
@@ -120,7 +120,7 @@ Saving the same design again replaces its files.
 ## Differences from the original study
 
 - **Additions.** Scenarios A5 to A9, of which A7 to A9 have several test markets (5 vs 20, 20 vs 20 and 20 vs 5 controls), a range of lifts, three more GeoLift intervals and synthetic difference-in-differences.
-- **geoliftlocal.** GeoLift runs through geoliftlocal, a changed version of [causewise](https://github.com/causewise/causewise) 3.0.1 (`e8155fd`), GeoLift's continuation under a new name with augsynth built in. It adds a faster ridge step and solver setup, a wider search for the ends of conformal intervals and block placebo intervals (with some C++ code, so installing it needs a compiler), and can skip the unused intervals of single days. It is on [riabenko/causewise](https://github.com/riabenko/causewise), and `environment/install_packages.R` installs it. The original results used GeoLift `4d2afd4` with augsynth `65c5a6f`; causewise differs from that at about the 1e-6 level.
+- **geoliftlocal.** GeoLift runs through geoliftlocal, a changed version of [causewise](https://github.com/causewise/causewise) 3.0.1 (`e8155fd`), GeoLift's continuation under a new name with augsynth built in. It adds a faster ridge step and solver setup, a wider search for the ends of conformal intervals and block placebo intervals, and can skip the unused intervals of single days. It is on [riabenko/causewise](https://github.com/riabenko/causewise), and `environment/install_packages.R` installs it. The original results used GeoLift `4d2afd4` with augsynth `65c5a6f`; causewise differs from that at about the 1e-6 level.
 - **Seeds and ATT scale.** Each scenario has its own seed number in `src/R/generate_panels.R` (`seed_ids`), so A1–A4 keep the original study's datasets, and renaming or adding a scenario doesn't change the others. With several treated geos, CausalImpact models the treated geos' average and Google MM divides its group total by the number of treated geos, so every tool reports a per-geo, per-period ATT.
 - **A5 trends.** Each geo's daily growth rate is uniform on `trend_slope` ± `trend_slope_range`, 0 ± 0.001 in `src/R/generate_panels.R`. From the average pre-period day to the average test day a geo changes by about −5% to +5%; in A1 all geos grow by 5%. A different range gets its own data folder in the app.
 - **A6 noise.** `autocorrelation = 0.9` in the scenario's entry in `src/R/generate_panels.R`; another value gets its own data folder. The daily innovations are scaled down (SD 0.457 instead of 1) so the noise has the same long-run size as in A1, and day 1 is drawn at that size. Only its persistence differs: about half of a deviation is left after a week, against 30% after one day in A1.
