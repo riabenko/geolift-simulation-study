@@ -14,10 +14,10 @@
 #   Monte Carlo runs, increase to 1000.
 #
 # CROSS-GEO CORRELATION CAVEAT:
-#   In A1-A5 and A7 the only source of cross-geo variation is baseline level
+#   In all scenarios except A5 the only source of cross-geo variation is baseline level
 #   differences: all geos share identical trend & seasonality, but noise is
 #   independent across geos. This makes it easy to build counterfactuals
-#   because all donors move in lockstep (up to noise). In A6 every geo has its
+#   because all donors move in lockstep (up to noise). In A5 every geo has its
 #   own small random trend (see trend_slope_range).
 #
 # Output: parquet files in panels/{scenario}/{effect}/
@@ -31,7 +31,7 @@ library(jsonlite)
 # Adjust these to control every aspect of the generated data.
 
 # Geo structure
-n_treated <- 1 # Number of treated geos (default; A5 overrides to 20)
+n_treated <- 1 # Number of treated geos (default; A7, A8 and A9 have more)
 n_control <- 20 # Number of control/donor geos
 
 # Treatment effect
@@ -58,7 +58,7 @@ baseline_spread <- 0.6
 # 0.001 = 0.1% daily growth (~3% monthly). Set to 0 for no trend.
 trend_slope <- 0.001
 
-# Random differences in trend between geos (0 = none; A6 overrides both trend
+# Random differences in trend between geos (0 = none; A5 overrides both trend
 # parameters). Each geo's daily growth rate is drawn from
 # Uniform(trend_slope - trend_slope_range, trend_slope + trend_slope_range),
 # independently per geo, treated ones included, and per panel.
@@ -83,7 +83,7 @@ dow_profile <- c(-1.0, -0.5, 0.0, 0.2, 0.8, 1.0, 0.5)
 #   0.3  = moderate persistence (realistic for many business metrics)
 #   0.5  = high persistence (strong momentum — still realistic but
 #           makes treatment effects harder to detect)
-#   0.9  = very high persistence (A7): slow swings that last for weeks
+#   0.9  = very high persistence (A6): slow swings that last for weeks
 # A scenario that overrides it keeps the noise's overall size (its SD over the
 # long run); see noise_scale().
 autocorrelation <- 0.30
@@ -121,8 +121,8 @@ parse_cli <- function(flag, default) {
 }
 n_iterations <- as.integer(parse_cli("--n_iterations", n_iterations))
 output_base  <- parse_cli("--output_base", "panels")
-# Optional comma-separated subset, e.g. --scenarios A5 (default: all).
-# Seeds depend on each scenario's position in the full list, so a subset
+# Optional comma-separated subset, e.g. --scenarios A8 (default: all).
+# Seeds depend on each scenario's own number (seed_ids), so a subset
 # produces exactly the same panels as a full run.
 only_scenarios <- parse_cli("--scenarios", "")
 # Optional lift for the "effect" panels, e.g. --effect 0.05 (default 0.075).
@@ -176,7 +176,7 @@ select_treated <- function(baselines, n_treated) {
   #
   # Args:
   #   baselines: named numeric vector from draw_baselines()
-  #   n_treated: number of treated geos (1 by default, 20 in A5)
+  #   n_treated: number of treated geos (1 by default, 5 in A7, 20 in A8 and A9)
   #
   # Returns:
   #   list with:
@@ -362,24 +362,34 @@ save_panel <- function(df, scenario_id, effect_label, iteration,
 # | A2       | Outlier — treated geo inflated 5x above its baseline |
 # | A3       | Small pool — only 10 geos instead of 21              |
 # | A4       | Short pre-treatment — 30 days of history, not 90     |
-# | A5       | 20 vs 20 — A1 with 20 treated + 20 control geos      |
-# | A6       | Varying trends — A1, but each geo has its own trend  |
-# | A7       | Strong autocorrelation — A1 without trend, AR(1) 0.9 |
+# | A5       | Varying trends — A1, but each geo has its own trend  |
+# | A6       | Strong autocorrelation — A1 without trend, AR(1) 0.9 |
+# | A7       | 5 vs 20 — A1 with 5 treated + 20 control geos        |
+# | A8       | 20 vs 20 — A1 with 20 treated + 20 control geos      |
+# | A9       | 20 vs 5 — A1 with 20 treated + 5 control geos        |
 
 scenarios <- list(
   A1 = list(),
   A2 = list(outlier = TRUE),
   A3 = list(n_control = 9),
   A4 = list(total_days = 45, pre_days = 30),
-  # New scenarios are appended so the others keep their index (and hence seeds).
-  A5 = list(n_treated = 20, n_control = 20),
   # Between -0.1% and +0.1% a day: from the average pre-period day to the average
   # test day, a geo changes by about -5% to +5%. In A1 all geos grow by 5%.
-  A6 = list(trend_slope = 0, trend_slope_range = 0.001),
+  A5 = list(trend_slope = 0, trend_slope_range = 0.001),
   # The noise is as large as in A1 but fades slowly: half of a deviation is left
   # after about a week (0.9^7 = 0.48), against 0.3 of it after one day in A1.
-  A7 = list(trend_slope = 0, autocorrelation = 0.9)
+  A6 = list(trend_slope = 0, autocorrelation = 0.9),
+  A7 = list(n_treated = 5, n_control = 20),
+  A8 = list(n_treated = 20, n_control = 20),
+  A9 = list(n_treated = 20, n_control = 5)
 )
+
+# Part of the random seed of each scenario. Never change a number or give it to
+# another scenario: the datasets would change. Until 2026-12-29, A5, A6 and A8
+# were called A6, A7 and A5; they kept their numbers and so their datasets.
+# Numbers above 10 would overlap with the seeds of the noise (+100000).
+seed_ids <- c(A1 = 1, A2 = 2, A3 = 3, A4 = 4, A5 = 6, A6 = 7, A7 = 8, A8 = 5, A9 = 9)
+stopifnot(setequal(names(seed_ids), names(scenarios)), !anyDuplicated(seed_ids), max(seed_ids) <= 10)
 
 # ── Main Loop ───────────────────────────────────────────────────────
 cat("══════════════════════════════════════════════════════\n")
@@ -437,7 +447,7 @@ for (sc_id in run_ids) {
     outlier_multiplier = if (sc_is_outlier) outlier_multiplier else NULL,
     n_iterations = max_iteration,
     master_seed = master_seed,
-    scenario_index = match(sc_id, names(scenarios)), # part of the seed
+    scenario_index = seed_ids[[sc_id]], # part of the seed
     dgp = list(
       baseline_mean = baseline_mean, baseline_spread = baseline_spread,
       trend_slope = sc_trend_slope, seasonality_amplitude = seasonality_amplitude,
@@ -466,7 +476,7 @@ for (sc_id in run_ids) {
 
       # Seed: unique per scenario + iteration, shared across effect sizes
       # so null and effect panels have identical pre-treatment data
-      panel_seed <- master_seed * 1000 + match(sc_id, names(scenarios)) * 10000 + it
+      panel_seed <- master_seed * 1000 + seed_ids[[sc_id]] * 10000 + it
 
       # Step 1: Draw baselines (same seed for null and effect)
       baselines <- draw_baselines(n_geos, baseline_mean, baseline_spread,
@@ -540,9 +550,11 @@ scenario_labels <- c(
   A2 = "A2: Outlier (5x)",
   A3 = "A3: Small Pool",
   A4 = "A4: Short Pre-Treatment",
-  A5 = "A5: 20 Treated vs 20 Control",
-  A6 = "A6: Varying Trends",
-  A7 = "A7: Strong Autocorrelation"
+  A5 = "A5: Varying Trends",
+  A6 = "A6: Strong Autocorrelation",
+  A7 = "A7: 5 Treated vs 20 Control",
+  A8 = "A8: 20 Treated vs 20 Control",
+  A9 = "A9: 20 Treated vs 5 Control"
 )
 
 # Colors matching the existing figure
@@ -586,7 +598,7 @@ for (sc_id in names(scenarios)) {
   n_geos <- sc_n_treated + sc_n_control
 
   # Re-derive treated geo for iteration 1 using the same seed logic
-  panel_seed <- master_seed * 1000 + match(sc_id, names(scenarios)) * 10000 + 1
+  panel_seed <- master_seed * 1000 + seed_ids[[sc_id]] * 10000 + 1
   baselines <- draw_baselines(n_geos, baseline_mean, baseline_spread,
     seed = panel_seed
   )

@@ -9,7 +9,7 @@ A geo experiment runs a campaign in some markets and estimates its effect from t
 
 Experiments are run and viewed in a Shiny app.
 
-This is a fork of the companion code for [Recast's study](https://research.getrecast.com/geolift-sim-study) of Meta GeoLift, CausalPy, Google Matched Markets and Google CausalImpact ([getrecast/geolift-simulation-study](https://github.com/getrecast/geolift-simulation-study)). The fork adds the app, scenarios A5 to A7, a range of lifts, three more GeoLift intervals and synthetic difference-in-differences. It also [changes some settings](#differences-from-the-original-study), so its results don't have to match the published ones.
+This is a fork of the companion code for [Recast's study](https://research.getrecast.com/geolift-sim-study) of Meta GeoLift, CausalPy, Google Matched Markets and Google CausalImpact ([getrecast/geolift-simulation-study](https://github.com/getrecast/geolift-simulation-study)). The fork adds the app, scenarios A5 to A9, a range of lifts, three more GeoLift intervals and synthetic difference-in-differences. It also [changes some settings](#differences-from-the-original-study), so its results don't have to match the published ones.
 
 ## Quick start
 
@@ -47,7 +47,7 @@ Without it the app still starts and runs the other four methods. The GeoLift met
 
 ## Design
 
-Each dataset has daily sales of 21 markets, one of them the test market, for 90 days before the test and 15 test days. Market sizes are log-normal. All markets share a trend of 0.1% a day and a weekly pattern, and each has its own AR(1) noise. The scenarios change one thing at a time, except A7, which changes two:
+Each dataset has daily sales of 21 markets, one of them the test market, for 90 days before the test and 15 test days. Market sizes are log-normal. All markets share a trend of 0.1% a day and a weekly pattern, and each has its own AR(1) noise. The scenarios change one thing at a time, except A6 and A9, which change two:
 
 | Scenario | Name | What differs from A1 |
 |----------|------|-------------|
@@ -55,9 +55,13 @@ Each dataset has daily sales of 21 markets, one of them the test market, for 90 
 | A2 | Outlier (5x) | The test market is 5 times larger, so no mix of controls reaches its level |
 | A3 | Small donor pool | 9 control markets instead of 20 |
 | A4 | Short pre-period | 30 days before the test instead of 90 |
-| A5 | 50:50 test:control | 20 test and 20 control markets; the test markets are the 20 closest to the median |
-| A6 | Varying trends | Every market has its own trend, drawn per dataset between −0.1% and +0.1% a day |
-| A7 | Strong autocorrelation | No trend, and an autocorrelation of 0.9 instead of 0.3: noise of the same size that drifts for weeks |
+| A5 | Varying trends | Every market has its own trend, drawn per dataset between −0.1% and +0.1% a day |
+| A6 | Strong autocorrelation | No trend, and an autocorrelation of 0.9 instead of 0.3: noise of the same size that drifts for weeks |
+| A7 | 5 test, 20 control | 5 test markets instead of 1 |
+| A8 | 20 test, 20 control | 20 test markets instead of 1 |
+| A9 | 20 test, 5 control | 20 test and 5 control markets |
+
+In A7 to A9 the test markets are the ones closest to the median size. Until 2026-12-29, A5 was called A6, A6 was called A7 and A8 was called A5; their datasets and results are the same.
 
 They are defined in `src/R/generate_panels.R`.
 
@@ -65,7 +69,7 @@ The app's defaults, all of which can be changed:
 
 - **Lifts:** 0 to 7.5% in steps of 2.5%. Results at 0% give the false positive rate, the others the power curve.
 - **Datasets:** 200 per scenario and lift. Dataset *i* is the same at every lift, apart from the lift itself.
-- **Alpha:** 0.1, that is 90% intervals. Methods are fitted at 0.05, and results at any alpha from 0.005 to 0.3 (in steps of 0.005) come from the same fits.
+- **Alpha:** 0.1, that is 90% intervals. Any alpha from 0.005 to 0.3 (in steps of 0.005) can be chosen without new fits.
 
 ## Methods
 
@@ -78,13 +82,13 @@ The app's defaults, all of which can be changed:
 | CausalImpact | Bayesian structural time series with the control markets as predictors |
 | CausalPy | Bayesian synthetic control |
 | TBR (Matched Markets) | Regression of the test group's sales on the control group's |
-| Synthetic difference-in-differences | Difference-in-differences with weights on markets and days; not available in A5 |
+| Synthetic difference-in-differences | Difference-in-differences with weights on markets and days; not available in A8 and A9 |
 
-**[METHODS.md](METHODS.md)** describes each one, with its software and settings. The app shows the same file under **Details**, so that is the file to edit when a method changes. The settings themselves are in `config/tools.yaml`, and [VERSIONS.md](VERSIONS.md) lists package versions.
+**[METHODS.md](METHODS.md)** describes each one, with its software and settings. The app shows the same file under **Details**, so that is the file to edit when a method changes. `tests/test_methods_doc.py` checks its main values against the code. The settings themselves are in `config/tools.yaml`, and [VERSIONS.md](VERSIONS.md) lists package versions.
 
 ## How the methods are compared
 
-All methods are fitted at 95% confidence. The following choices ensure that result differences reflect estimator methodology, not pipeline artifacts:
+All methods are compared at the same alpha, 0.1 by default. The following choices ensure that result differences reflect estimator methodology, not pipeline artifacts:
 
 | Decision | Choice | Rationale |
 |----------|--------|-----------|
@@ -105,9 +109,9 @@ All methods are fitted at 95% confidence. The following choices ensure that resu
 ## Differences from the original study
 
 - **geoliftlocal.** GeoLift runs through geoliftlocal, a changed version of [causewise](https://github.com/causewise/causewise) 3.0.1 (`e8155fd`), GeoLift's continuation under a new name with augsynth built in. It adds a faster ridge step and solver setup, a wider search for the ends of conformal intervals and block placebo intervals (with some C++ code, so installing it needs a compiler), and can skip the unused intervals of single days. It is on [riabenko/causewise](https://github.com/riabenko/causewise), and `environment/install_packages.R` installs it. The original results used GeoLift `4d2afd4` with augsynth `65c5a6f`; causewise differs from that at about the 1e-6 level.
-- **A5 seeds and ATT scale.** A5, A6 and A7 are appended after A4, so A1–A4 stay byte-identical to the original study's panels. With several treated geos, CausalImpact models the treated geos' average and Google MM divides its group total by the number of treated geos, so every tool reports a per-geo, per-period ATT.
-- **A6 trends.** Each geo's daily growth rate is uniform on `trend_slope` ± `trend_slope_range`, 0 ± 0.001 in `src/R/generate_panels.R`. From the average pre-period day to the average test day a geo changes by about −5% to +5%; in A1 all geos grow by 5%. A different range gets its own data folder in the app.
-- **A7 noise.** `autocorrelation = 0.9` in the scenario's entry in `src/R/generate_panels.R`; another value gets its own data folder. The daily innovations are scaled down (SD 0.457 instead of 1) so the noise has the same long-run size as in A1, and day 1 is drawn at that size. Only its persistence differs: about half of a deviation is left after a week, against 30% after one day in A1.
+- **Seeds and ATT scale.** Each scenario has its own seed number in `src/R/generate_panels.R` (`seed_ids`), so A1–A4 keep the original study's datasets, and renaming or adding a scenario doesn't change the others. With several treated geos, CausalImpact models the treated geos' average and Google MM divides its group total by the number of treated geos, so every tool reports a per-geo, per-period ATT.
+- **A5 trends.** Each geo's daily growth rate is uniform on `trend_slope` ± `trend_slope_range`, 0 ± 0.001 in `src/R/generate_panels.R`. From the average pre-period day to the average test day a geo changes by about −5% to +5%; in A1 all geos grow by 5%. A different range gets its own data folder in the app.
+- **A6 noise.** `autocorrelation = 0.9` in the scenario's entry in `src/R/generate_panels.R`; another value gets its own data folder. The daily innovations are scaled down (SD 0.457 instead of 1) so the noise has the same long-run size as in A1, and day 1 is drawn at that size. Only its persistence differs: about half of a deviation is left after a week, against 30% after one day in A1.
 - **GeoLift variants** share the point estimate; only the interval differs. `geolift_iid` is seeded per iteration. When conformal finds no interval, GeoLift silently switches to jackknife+; the wrapper records this as `ci_fallback_jackknife`.
 - **CausalImpact** uses `prior.level.sd = 0.1`; the original used the package default, 0.01. The default nearly fixes the level, so it misses most of the growth that all markets share and gives intervals that are too narrow. The app doesn't reuse the original CausalImpact results.
 - **CausalPy** treats the first test day as part of the test. The original script left it out of the effect and counted it as a day before the test when scaling the data, so the app doesn't reuse the original CausalPy results.

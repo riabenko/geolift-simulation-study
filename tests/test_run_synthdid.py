@@ -1,4 +1,4 @@
-"""synthdid with one placebo fit per control market."""
+"""synthdid with one placebo fit per control market, and with several test markets."""
 import numpy as np
 import pandas as pd
 import pytest
@@ -36,5 +36,12 @@ def test_same_numbers_as_the_r_package():
     assert se == pytest.approx(0.1075843, abs=1e-6)
 
 
-def test_several_treated_markets_are_an_error():
-    assert fit(panel(), ["City 0", "City 1"])["status"] == "error"
+def test_several_treated_markets():
+    two = ["City 0", "City 1"]
+    a, b = fit(panel(), two), fit(panel(), two)
+    assert a["status"] == "success" and a["ci_lower_level"] < a["att_level"] < a["ci_upper_level"]
+    assert b == {**a, "runtime_seconds": b["runtime_seconds"]}   # fixed seed
+
+
+def test_as_many_treated_as_control_markets_is_an_error():
+    assert fit(panel(), [f"City {i}" for i in range(4)])["status"] == "error"

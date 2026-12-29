@@ -30,8 +30,8 @@ TOOL_LABELS = {
 
 # Tools that cannot run in a scenario, shown as "n/a" instead of "—".
 NOT_APPLICABLE = {
-    # Placebo SEs need more control than treated geos; A5 has 20 vs 20.
-    ("A5", "synthdid"): "n/a (needs more controls than treated)",
+    # Placebo SEs need more control than treated geos; A8 has 20 vs 20.
+    ("A8", "synthdid"): "n/a (needs more controls than treated)",
     # Block placebo needs 3+ test-length stretches of pre-period; A4 has 2.
     ("A4", "geolift_block_placebo"): "n/a (pre-period too short)",
 }
@@ -41,7 +41,7 @@ SCENARIO_NAMES = {
     "A2": "Scenario A2: Outlier (5x)",
     "A3": "Scenario A3: Small Donor Pool",
     "A4": "Scenario A4: Short Pre-Treatment",
-    "A5": "Scenario A5: 20 Treated vs 20 Control",
+    "A8": "Scenario A8: 20 Treated vs 20 Control",
 }
 
 

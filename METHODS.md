@@ -1,10 +1,8 @@
 # Methods
 
-What each method in the experiment does, the software behind it and the settings used. The **Details** button in the app shows this file, so edit it here when a method or a setting changes. `tests/test_methods_doc.py` checks the main values against the code.
-
 Every method estimates the average effect per test market and day over the 15 test days, from the 90 days before the test (30 in scenario A4). A result is significant if its interval excludes zero.
 
-Fits use an alpha of 0.05 (95% intervals). The app also shows results at other alphas without new fits. For TBR and synthetic difference-in-differences they are computed exactly from the stored interval; for the other methods they are stored with each fit.
+The default alpha is 0.1 (90% intervals). The app can show results at any alpha from 0.005 to 0.3, in steps of 0.005, without new fits: every fit stores what is needed for all of them.
 
 The GeoLift methods use the R package geoliftlocal 3.0.1.9000, from [riabenko/causewise](https://github.com/riabenko/causewise) at commit `4b96e37cdd038b5c8b7be6fe6e4cb9aaed3ad0f9`. It is a changed version of [causewise](https://github.com/causewise/causewise) 3.0.1, the continuation of GeoLift, and includes augsynth's code for the model.
 
@@ -76,8 +74,8 @@ The interval takes the quantiles of the average effect over the simulated foreca
 | Weekly pattern | 7 seasons of 1 day |
 | Sampling steps | 2,000, of which about the first 10% are dropped |
 | Regression | Fixed coefficients, spike-and-slab prior that expects 3 useful controls and an R² of 0.8 (package defaults) |
-| Drift of the level | `prior.level.sd` 0.1: prior standard deviation 0.1 of the data's. The package default is 0.01; Google's guide recommends 0.1 when in doubt. In tests on 200 datasets per scenario at alpha 0.05, it cut false positives from 23% to 7% in A1 and from 77% to 6% in A5. They stay too high in A4 (15%) and A7 (22%) |
-| Several test markets (A5) | Their daily average is the series that is modelled |
+| Drift of the level | `prior.level.sd` 0.1: prior standard deviation 0.1 of the data's. The package default is 0.01; Google's guide recommends 0.1 when in doubt. Too many false positives remain: at alpha 0.1, on 500 datasets per scenario, 14% in A1, 15% in A2, 14% in A3, 21% in A4, 14% in A5, 30% in A6 and 10% in A8 |
+| Several test markets (A7 to A9) | Their daily average is the series that is modelled |
 | Random seed | Dataset number |
 
 ## CausalPy
@@ -93,7 +91,7 @@ The interval is the shortest one that holds the chosen share of the simulated av
 | Scaling | Each market minus its pre-test average, divided by its pre-test standard deviation. Results are converted back to sales |
 | Sampler | 4 chains, each with 1,000 warm-up and 1,000 kept draws; `target_accept` 0.8 |
 | Convergence | R-hat below 1.01 and an effective sample size of at least 400 (bulk) and 200 (tails). Otherwise up to 2 more tries with 2 times the draws, and with `target_accept` 0.99 if R-hat is 1.05 or more |
-| Several test markets (A5) | Each gets its own weights; the effect is their average |
+| Several test markets (A7 to A9) | Each gets its own weights; the effect is their average |
 | Random seed | Dataset number |
 | Parallel work | With several workers, each fits one dataset on one core and runs its chains one after another. This doesn't change the results |
 
@@ -115,12 +113,13 @@ The interval is the regression's usual prediction interval. It treats days as in
 
 Difference-in-differences with weights: the change in the test market from before to during the test, minus the change in the controls. Control markets that moved like the test market before the test, and earlier days that resemble the test period, count more.
 
-For the interval, each control market is treated once as if it were the test market. The spread of these placebo effects is the standard error; the interval is the estimate plus and minus a normal quantile times it.
+For the interval, each control market is treated once as if it were the test market. The spread of these placebo effects is the standard error; the interval is the estimate plus and minus a normal quantile times it. With several test markets (A7), a placebo effect is the one of as many randomly drawn control markets instead.
 
 | Setting | Value |
 |---|---|
 | Software | Python package diff-diff 4.4.0, class `SyntheticDiD` |
-| Standard error | Placebo, each control market once, so no random draws |
+| Standard error, one test market | Placebo, each control market once, so no random draws |
 | Placebo fits | One per control market: 20 (9 in A3) |
+| Standard error, 5 test markets (A7) | The package's own placebo method: 200 random groups of 5 control markets, random seed 1 |
 | Weight penalties | Package defaults, computed from the data as in the original paper |
-| Not available | In A5: placebo effects need more control markets than test markets, and A5 has 20 of each. The jackknife standard error was tested there instead, but gave 29% false positives at alpha 0.1, so it isn't used |
+| Not available | In A8 and A9: placebo effects need more control markets than test markets. The jackknife standard error was tested in A8 instead, but gave 29% false positives at alpha 0.1, so it isn't used |

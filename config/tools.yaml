@@ -106,8 +106,10 @@ synthdid:
   package: "diff-diff"
   version: "4.4.0"       # PyPI
   method: "Synthetic DiD (placebo SE, each control once)"
-  # One placebo fit per control market, no random draws. n/a in A5, which has
-  # 20 treated geos: the wrapper takes one.
+  # With one test market: one placebo fit per control market, no random draws.
+  # With several (A7): the package's own placebo method, 200 random groups of
+  # controls with a fixed seed. n/a in A8 and A9, which don't have more control
+  # than test markets.
   alpha: 0.05            # CI = ATT +/- 1.96 * placebo SE
   placebo: "each control once"
 

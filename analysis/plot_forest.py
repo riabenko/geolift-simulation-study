@@ -29,13 +29,13 @@ TOOL_LABELS = {
     "geolift": "GeoLift/causewise",
     "causalimpact": "CausalImpact",
 }
-SCENARIO_ORDER = ["A5", "A4", "A3", "A2", "A1"]
+SCENARIO_ORDER = ["A8", "A4", "A3", "A2", "A1"]
 SCENARIO_LABELS = {
     "A1": "A1: Textbook",
     "A2": "A2: Outlier (5x)",
     "A3": "A3: Small Donor Pool",
     "A4": "A4: Short Pre-Treatment",
-    "A5": "A5: 20 Treated vs 20 Control",
+    "A8": "A8: 20 Treated vs 20 Control",
 }
 
 
@@ -67,7 +67,7 @@ def _make_forest_figure(
     col_titles = ["7.5% Effect", "Null (0%)"]
     true_values = {"effect": 7.5, "null": 0.0}
 
-    # Only plot scenarios that have results (e.g. A5 before it has been run)
+    # Only plot scenarios that have results (e.g. A8 before it has been run)
     scenario_order = [s for s in SCENARIO_ORDER if s in set(raw["scenario"])]
 
     n_tools = len(tool_order)

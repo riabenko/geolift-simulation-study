@@ -22,9 +22,11 @@ def test_geoliftlocal_version_and_commit():
 
 
 def test_alpha():
-    for c in CONFIG.values():
-        alpha = c.get("alpha") or 1 - (c.get("confidence_level") or c["inference"]["hdi_prob"])
-        assert f"alpha of {round(alpha, 6)} " in DOC
+    app = (ROOT / "app" / "app.R").read_text(encoding="utf-8")
+    default = float(re.search(r'numericInput\("alpha",.*?value = ([\d.]+)', app).group(1))
+    lo, hi, step = (int(x) / 1000 for x in re.search(r"ALPHAS <- seq\((\d+), (\d+), by = (\d+)\) / 1000", app).groups())
+    assert f"default alpha is {default:g} ({100 * (1 - default):g}% intervals)" in DOC
+    assert f"from {lo:g} to {hi:g}, in steps of {step:g}" in DOC
 
 
 def test_causalimpact():

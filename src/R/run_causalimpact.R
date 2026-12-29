@@ -73,7 +73,7 @@ wide <- wide[order(wide$date), ]
 
 # Reorder columns: treated response first, then controls alphabetically.
 # CausalImpact models a single response series. With several treated geos
-# (scenario A5) the response is their per-period average, so the effect is
+# (scenarios A7 to A9) the response is their per-period average, so the effect is
 # per-geo, per-period like the true ATT and the other tools; treated geos are
 # never used as covariates. With one treated geo this is that geo's series.
 control_names <- sort(setdiff(col_names[col_names != "date"], locations))

@@ -22,13 +22,13 @@ import matplotlib.patches as mpatches
 import matplotlib.ticker as mticker
 import numpy as np
 
-SCENARIO_ORDER = ["A1", "A2", "A3", "A4", "A5"]
+SCENARIO_ORDER = ["A1", "A2", "A3", "A4", "A8"]
 SCENARIO_TITLES = {
     "A1": "A1: Textbook",
     "A2": "A2: Outlier (5×)",
     "A3": "A3: Small Donor Pool",
     "A4": "A4: Short Pre-Treatment",
-    "A5": "A5: 20 Treated vs 20 Control",
+    "A8": "A8: 20 Treated vs 20 Control",
 }
 
 TOOL_ORDER = ["causalpy", "google_mm", "geolift", "causalimpact"]
@@ -148,7 +148,7 @@ def plot_ci_gallery(base_dir: str = "."):
     base = Path(base_dir)
     all_results = load_results(base)
     rng = np.random.default_rng(SEED)
-    # Only plot scenarios that have results (e.g. A5 before it has been run)
+    # Only plot scenarios that have results (e.g. A8 before it has been run)
     present = {r["scenario"] for r in all_results}
     scenario_order = [s for s in SCENARIO_ORDER if s in present]
 

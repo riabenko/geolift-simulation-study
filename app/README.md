@@ -137,8 +137,9 @@ data/<scenario>_<hash>/          hash of the scenario's data settings
 
 ## Alpha
 
-Fits use the alpha in `config/tools.yaml` (0.05). The app shows 0.1 by default and offers 0.005 to 0.3
-in steps of 0.005:
+The default is 0.1 (90% intervals). Any alpha from 0.005 to 0.3, in steps of 0.005, can be chosen
+without new fits. The `alpha` in `config/tools.yaml` (0.05) is only the one that each fit's main
+interval is stored at; results at the chosen alpha come from:
 
 - **TBR, synthetic difference-in-differences:** rescaled exactly from the stored interval.
 - **GeoLift methods, CausalImpact, CausalPy:** each fit also stores its interval at all of these alphas.
@@ -148,8 +149,8 @@ in steps of 0.005:
   at all for alpha up to 1 / number of days (0.02 in A4, 0.005 elsewhere): its
   p-value can't be smaller.
 
-Not available: synthetic difference-in-differences in A5. Its placebo standard error
-needs more control than test markets, and with the jackknife one 29% of A5 datasets
+Not available: synthetic difference-in-differences in A8 and A9. Its placebo standard error
+needs more control than test markets, and with the jackknife one 29% of A8 datasets
 gave a false positive at alpha 0.1 (tested on 500 datasets on 2026-12-28).
 
 ## Test

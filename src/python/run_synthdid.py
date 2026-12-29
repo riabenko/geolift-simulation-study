@@ -11,6 +11,11 @@ controls. The R package draws the control at random, 100 or 200 times; with one
 test market only as many distinct effects exist as there are controls, so here
 each control is used exactly once. That gives the standard error the random
 draws converge to, without randomness and with fewer fits.
+
+With several test markets, a placebo effect is the estimate for as many control
+markets, drawn at random, treated as if they were the test markets. There are too
+many such groups to use them all, so this is the package's own placebo method,
+with a fixed seed. It needs more controls than test markets.
 """
 
 import time
@@ -20,6 +25,9 @@ import numpy as np
 import pandas as pd
 from diff_diff import SyntheticDiD
 from scipy.stats import norm
+
+
+PLACEBO_DRAWS = 200   # with several test markets, as in the R package synthdid
 
 
 class _EachControlOnce(SyntheticDiD):
@@ -41,15 +49,17 @@ def run_synthdid(long_df: pd.DataFrame, treated_units: list[str],
     """Fit one panel (columns geo, date, Y). Returns the fields that run_tools.py stores."""
     start_time = time.time()
     try:
-        if len(treated_units) != 1:
-            raise ValueError("needs exactly one treated market")
         df = long_df.loc[long_df["date"] <= treatment_end, ["geo", "date", "Y"]].copy()
         df["geo"] = df["geo"].astype(object)
-        df["treated"] = (df["geo"] == treated_units[0]).astype(int)
-        n_controls = df["geo"].nunique() - 1
-        if n_controls < 3:
-            raise ValueError("needs at least 3 control markets")
-        model = _EachControlOnce(n_bootstrap=n_controls)
+        df["treated"] = df["geo"].isin(treated_units).astype(int)
+        n_treated = len(treated_units)
+        n_controls = df["geo"].nunique() - n_treated
+        if n_controls < max(3, n_treated + 1):
+            raise ValueError("needs at least 3 control markets, and more of them than test markets")
+        if n_treated == 1:
+            model = _EachControlOnce(n_bootstrap=n_controls)
+        else:
+            model = SyntheticDiD(variance_method="placebo", n_bootstrap=PLACEBO_DRAWS, seed=1)
         with warnings.catch_warnings():
             warnings.simplefilter("ignore")
             fit = model.fit(
@@ -57,7 +67,7 @@ def run_synthdid(long_df: pd.DataFrame, treated_units: list[str],
                 post_periods=list(range(treatment_start, treatment_end + 1)),
             )
         att, se = float(fit.att), float(fit.se)
-        if model.n_placebo != n_controls or not np.isfinite([att, se]).all() or se <= 0:
+        if (n_treated == 1 and model.n_placebo != n_controls) or not np.isfinite([att, se]).all() or se <= 0:
             raise ValueError("not every placebo fit succeeded")
         z = norm.ppf(1 - config["alpha"] / 2)
         lo, hi = att - z * se, att + z * se

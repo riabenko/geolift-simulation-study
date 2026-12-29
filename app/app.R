@@ -69,15 +69,15 @@ MAX_N <- 9999L
 
 # ── Study constants ────────────────────────────────────────────────────
 SCEN <- data.frame(
-  id = c("A1", "A2", "A3", "A4", "A5", "A6", "A7"),
+  id = c("A1", "A2", "A3", "A4", "A5", "A6", "A7", "A8", "A9"),
   label = c("A1 · Textbook", "A2 · Outlier (5x)", "A3 · Small donor pool",
-            "A4 · Short pre-period", "A5 · 50:50 test:control", "A6 · Varying trends",
-            "A7 · Strong autocorrelation"),
+            "A4 · Short pre-period", "A5 · Varying trends", "A6 · Strong autocorrelation",
+            "A7 · 5 test, 20 control", "A8 · 20 test, 20 control", "A9 · 20 test, 5 control"),
   short = c("A1 · Textbook", "A2 · Outlier", "A3 · Small pool",
-            "A4 · Short pre", "A5 · 50:50 test:control", "A6 · Varying trends",
-            "A7 · Autocorrelation"),
-  treated = c(1, 1, 1, 1, 20, 1, 1), controls = c(20, 20, 9, 20, 20, 20, 20),
-  pre = c(90, 90, 90, 30, 90, 90, 90), post = 15,
+            "A4 · Short pre", "A5 · Varying trends", "A6 · Autocorrelation",
+            "A7 · 5 test, 20 control", "A8 · 20 test, 20 control", "A9 · 20 test, 5 control"),
+  treated = c(1, 1, 1, 1, 1, 1, 5, 20, 20), controls = c(20, 20, 9, 20, 20, 20, 20, 20, 5),
+  pre = c(90, 90, 90, 30, 90, 90, 90, 90, 90), post = 15,
   stringsAsFactors = FALSE)
 
 # key = checkbox value, tool = "tool" field in results.jsonl (and the name
@@ -103,28 +103,30 @@ GEOLIFT_MISSING <- processx::run(RSCRIPT, c("-e", "quit(status = !requireNamespa
                                  wd = ROOT, error_on_status = FALSE)$status != 0
 if (GEOLIFT_MISSING) METH <- METH[!startsWith(METH$tool, "geolift"), ]
 
-# Mean seconds per dataset, A1-A5, with 9 workers on a 10-core Mac. GeoLift
+# Mean seconds per dataset with 9 workers on a 10-core Mac. GeoLift
 # methods and CausalImpact: in R sessions that stay open (2026-12-28); A2 and A3
 # are scaled from earlier timings. CausalPy: observed in app runs (2026-12-27).
 # TBR: observed in full study runs.
 # Synthetic difference-in-differences: 200 fits with 9 workers (2026-12-28).
-# A6 and A7 have the same size as A1 and use its times.
-SEC <- rbind(
-  bc   = c(1.9, 2.0, 1.8, 1.1, 2.7),
-  iid  = c(4.0, 4.0, 3.7, 2.8, 4.5),
-  jk   = c(0.9, 0.9, 0.8, 0.5, 1.2),
-  bpa  = c(0.33, 0.33, 0.26, 0.17, 0.40),
-  ci   = c(1.5, 1.5, 1.2, 0.8, 1.5),
-  cpy  = c(13, 13, 9.5, 11.5, 53),
-  tbr  = c(0.01, 0.01, 0.01, 0.01, 0.01),
-  sdid = c(0.32, 0.32, 0.23, 0.23, NA))
-SEC <- cbind(SEC, SEC[, 1], SEC[, 1])
+# A5 and A6 have the same size as A1 and use its times. A7 and A9: 45 to 500
+# fits per method with 9 workers (2026-12-29).
+SEC <- rbind(   # A1, A2, A3, A4, A7, A8, A9
+  bc   = c(1.9, 2.0, 1.8, 1.1, 1.8, 2.7, 1.6),
+  iid  = c(4.0, 4.0, 3.7, 2.8, 3.9, 4.5, 4.0),
+  jk   = c(0.9, 0.9, 0.8, 0.5, 0.8, 1.2, 0.7),
+  bpa  = c(0.33, 0.33, 0.26, 0.17, 0.33, 0.40, 0.26),
+  ci   = c(1.5, 1.5, 1.2, 0.8, 1.5, 1.5, 1.3),
+  cpy  = c(13, 13, 9.5, 11.5, 23, 53, 27),
+  tbr  = c(0.01, 0.01, 0.01, 0.01, 0.01, 0.01, 0.01),
+  sdid = c(0.32, 0.32, 0.23, 0.23, 1.0, NA, NA))
+SEC <- cbind(SEC[, 1:4], SEC[, 1], SEC[, 1], SEC[, 5:7])
 colnames(SEC) <- SCEN$id
 # With one worker, CausalPy runs its 4 chains side by side instead
-CPY_ONE_WORKER <- setNames(c(3.73, 3.70, 2.42, 2.89, 22.56, 3.73, 3.73), SCEN$id)
+CPY_ONE_WORKER <- setNames(c(3.73, 3.70, 2.42, 2.89, 3.73, 3.73, 7, 22.56, 8), SCEN$id)
 
-# n/a cells: synthdid is run with one treated geo (not A5)
-not_applicable <- function(key, sc) key == "sdid" && sc == "A5"
+# n/a cells: the placebo standard error of synthetic difference-in-differences
+# needs more control than treated geos (not in A8 and A9)
+not_applicable <- function(key, sc) key == "sdid" && with(SCEN[SCEN$id == sc, ], treated >= controls)
 
 # Alphas the app offers: the ones run_tools.py stores (ALPHA_GRID)
 ALPHAS <- seq(5, 300, by = 5) / 1000
@@ -610,8 +612,9 @@ server <- function(input, output, session) {
 
   output$na_notes <- renderUI({
     notes <- if (GEOLIFT_MISSING) list(div(class = "warnnote", "The four GeoLift methods (block conformal, iid conformal, jackknife+ and block placebo) are unavailable: they need the R package geoliftlocal, which isn't installed. Install it with environment/install_packages.R and restart the app."))
-    if ("sdid" %in% input$meth && "A5" %in% input$scen)
-      notes <- c(notes, list(div(class = "warnnote", "Synthetic difference-in-differences is not run in A5: it is set up for one treated geo.")))
+    no_sdid <- Filter(function(s) not_applicable("sdid", s), input$scen)
+    if ("sdid" %in% input$meth && length(no_sdid))
+      notes <- c(notes, list(div(class = "warnnote", sprintf("Synthetic difference-in-differences is not run in %s: it needs more control than test markets.", paste(no_sdid, collapse = " and ")))))
     tagList(notes)
   })
 
@@ -636,7 +639,7 @@ server <- function(input, output, session) {
     list(wall = total, fits = fits, reused = reused, by = by, total = total)
   })
 
-  # For example "A1, A2: block conformal, CausalPy; A5: CausalPy"
+  # For example "A1, A2: block conformal, CausalPy; A8: CausalPy"
   cells_text <- function(x) {
     x <- unique(x[c("scenario", "key")])
     x <- x[order(match(x$scenario, SCEN$id), match(x$key, METH$key)), ]
@@ -746,7 +749,7 @@ server <- function(input, output, session) {
     x[order(match(x$scenario, SCEN$id), match(x$key, METH$key)), ]
   })
 
-  # For example "A1: block conformal, CausalPy (2,000 each); A5: TBR (1,312 of 2,000)"
+  # For example "A1: block conformal, CausalPy (2,000 each); A8: TBR (1,312 of 2,000)"
   stored_text <- function(cells) {
     n2 <- n_all()
     paste(vapply(unique(cells$scenario), function(s) {
@@ -916,7 +919,7 @@ server <- function(input, output, session) {
     shiny::validate(need(file.exists(f), "This panel isn't generated yet. Press Generate panels."))
     df <- as.data.frame(arrow::read_parquet(f))
     tr <- df[df$treated, ]
-    many <- length(unique(tr$geo)) > 1   # A5: one thin line per treated geo
+    many <- length(unique(tr$geo)) > 1   # A7 to A9: one thin line per treated geo
     meta <- fromJSON(file.path(d, input$ex_sc, "metadata.json"))
     ggplot() +
       annotate("rect", xmin = meta$treatment_start - 0.5, xmax = meta$treatment_end + 0.5, ymin = -Inf, ymax = Inf, fill = "#EEF2F8") +
