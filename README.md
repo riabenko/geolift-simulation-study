@@ -109,6 +109,7 @@ All methods are fitted at 95% confidence. The following choices ensure that resu
 - **A6 trends.** Each geo's daily growth rate is uniform on `trend_slope` ± `trend_slope_range`, 0 ± 0.001 in `src/R/generate_panels.R`. From the average pre-period day to the average test day a geo changes by about −5% to +5%; in A1 all geos grow by 5%. A different range gets its own data folder in the app.
 - **A7 noise.** `autocorrelation = 0.9` in the scenario's entry in `src/R/generate_panels.R`; another value gets its own data folder. The daily innovations are scaled down (SD 0.457 instead of 1) so the noise has the same long-run size as in A1, and day 1 is drawn at that size. Only its persistence differs: about half of a deviation is left after a week, against 30% after one day in A1.
 - **GeoLift variants** share the point estimate; only the interval differs. `geolift_iid` is seeded per iteration. When conformal finds no interval, GeoLift silently switches to jackknife+; the wrapper records this as `ci_fallback_jackknife`.
+- **CausalImpact** uses `prior.level.sd = 0.1`; the original used the package default, 0.01. The default nearly fixes the level, so it misses most of the growth that all markets share and gives intervals that are too narrow. The app doesn't reuse the original CausalImpact results.
 - **CausalPy** treats the first test day as part of the test. The original script left it out of the effect and counted it as a day before the test when scaling the data, so the app doesn't reuse the original CausalPy results.
 
 ## Repository structure

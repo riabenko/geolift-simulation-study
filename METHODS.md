@@ -76,7 +76,7 @@ The interval takes the quantiles of the average effect over the simulated foreca
 | Weekly pattern | 7 seasons of 1 day |
 | Sampling steps | 2,000, of which about the first 10% are dropped |
 | Regression | Fixed coefficients, spike-and-slab prior that expects 3 useful controls and an R² of 0.8 (package defaults) |
-| Drift of the level | Prior standard deviation 0.01 of the data's (package default) |
+| Drift of the level | `prior.level.sd` 0.1: prior standard deviation 0.1 of the data's. The package default is 0.01; Google's guide recommends 0.1 when in doubt. In tests on 200 datasets per scenario at alpha 0.05, it cut false positives from 23% to 7% in A1 and from 77% to 6% in A5. They stay too high in A4 (15%) and A7 (22%) |
 | Several test markets (A5) | Their daily average is the series that is modelled |
 | Random seed | Dataset number |
 

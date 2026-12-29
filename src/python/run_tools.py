@@ -509,6 +509,7 @@ def run_causalimpact_subprocess(
         alpha = ci_config["alpha"]
         nseasons = ci_config["model_args"]["nseasons"]
         niter = ci_config["model_args"].get("niter", 1000)
+        prior_level_sd = ci_config["model_args"].get("prior_level_sd", 0.01)
 
         cmd = [
             *rscript_cmd("src/R/run_causalimpact.R", alpha_grid),
@@ -520,6 +521,7 @@ def run_causalimpact_subprocess(
             "--alpha", str(alpha),
             "--nseasons", str(nseasons),
             "--niter", str(niter),
+            "--prior_level_sd", str(prior_level_sd),
         ]
         if iteration is not None:
             cmd.extend(["--seed", str(iteration)])

@@ -58,6 +58,7 @@ causalimpact:
     nseasons: 7              # weekly seasonality (matches DGP dow_profile)
     season_duration: 1       # 1 day per season (daily data); hardcoded in R wrapper
     dynamic.regression: false # stable geo relationships; R parameter uses dot notation; package default (FALSE)
+    prior_level_sd: 0.1      # drift of the level, in SDs of the data; package default 0.01 gave far too many false positives
     niter: 2000              # MCMC iterations (total, including 10% burn-in → 1800 effective draws)
   call_via: "subprocess"
   script: "src/R/run_causalimpact.R"

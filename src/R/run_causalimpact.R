@@ -4,7 +4,7 @@
 # CLI interface:
 #   Rscript run_causalimpact.R --input panel.csv --output result.json \
 #     --locations "City 11" --treatment_start 91 --treatment_end 105 \
-#     --alpha 0.05 --nseasons 7
+#     --alpha 0.05 --nseasons 7 --prior_level_sd 0.1
 #
 # Input:  long-format CSV with columns: geo, date, Y (integer dates)
 # Output: JSON with att_level, att_pct, ci_lower, ci_upper, p_value, etc.
@@ -35,10 +35,11 @@ alpha <- as.numeric(parse_arg("--alpha", "0.05"))
 nseasons <- as.integer(parse_arg("--nseasons", "7"))
 seed <- as.integer(parse_arg("--seed", NA))
 niter <- as.integer(parse_arg("--niter", "1000"))
+prior_level_sd <- as.numeric(parse_arg("--prior_level_sd", "0.01")) # package default
 
 if (is.null(input_file) || is.null(output_file) || is.null(locations_str)) {
   cat("Usage: Rscript run_causalimpact.R --input <csv> --output <json> --locations <comma-separated>\n")
-  cat("  [--treatment_start 91] [--treatment_end 105] [--alpha 0.05] [--nseasons 7] [--seed NA] [--niter 1000]\n")
+  cat("  [--treatment_start 91] [--treatment_end 105] [--alpha 0.05] [--nseasons 7] [--seed NA] [--niter 1000] [--prior_level_sd 0.01]\n")
   quit(status = 1)
 }
 
@@ -97,7 +98,8 @@ result_json <- tryCatch({
   model.args <- list(
     niter = niter,
     nseasons = nseasons,
-    season.duration = 1
+    season.duration = 1,
+    prior.level.sd = prior_level_sd
   )
 
   # Set seed for MCMC reproducibility (matches CausalPy's per-iteration seeding)

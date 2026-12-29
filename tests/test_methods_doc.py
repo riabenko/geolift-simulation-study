@@ -32,6 +32,7 @@ def test_causalimpact():
     assert f"CausalImpact {c['version']}," in text
     assert f"{c['model_args']['nseasons']} seasons of {c['model_args']['season_duration']} day" in text
     assert f"{c['model_args']['niter']:,}, of which" in text
+    assert f"`prior.level.sd` {c['model_args']['prior_level_sd']}:" in text
 
 
 def test_causalpy():
