@@ -44,10 +44,6 @@ stopifnot(file.exists(file.path(ROOT, "src/R/generate_panels.R")))
 PYTHON <- Sys.getenv("GEOSIM_PYTHON", file.path(ROOT, ".venv/bin/python"))
 if (!file.exists(PYTHON)) PYTHON <- Sys.which("python3")
 RSCRIPT <- file.path(R.home("bin"), "Rscript")
-# The study's .Rprofile sources renv/activate.R, which halts every Rscript
-# started in ROOT when renv/ is absent. Child processes inherit this.
-if (!file.exists(file.path(ROOT, "renv/activate.R")) && !nzchar(Sys.getenv("R_PROFILE_USER")))
-  Sys.setenv(R_PROFILE_USER = nullfile())
 # Optional project R library, used by the
 # Rscript processes that run_tools.py starts.
 if (dir.exists(file.path(ROOT, ".r-lib")))
@@ -58,10 +54,9 @@ if (dir.exists(file.path(ROOT, ".r-lib")))
 Sys.setenv(PYTHONPATH = paste(c(ROOT, Sys.getenv("PYTHONPATH")[nzchar(Sys.getenv("PYTHONPATH"))]),
                               collapse = .Platform$path.sep))
 DATA <- Sys.getenv("GEOSIM_DATA", file.path(ROOT, "data"))
-STUDY_RESULTS <- Sys.getenv("GEOSIM_STUDY_RESULTS", file.path(ROOT, "results/raw/results.jsonl"))
+# Where "Save to results folder" puts the charts and tables
+RESULTS <- Sys.getenv("GEOSIM_RESULTS", file.path(ROOT, "results"))
 CONFIG <- Sys.getenv("GEOSIM_CONFIG", file.path(ROOT, "config/tools.yaml"))
-# Settings the study results were made with; they are reused only on a match.
-STUDY_FINGERPRINTS <- file.path(ROOT, "app/study_fingerprints.json")
 EQUIVALENT <- file.path(ROOT, "app/equivalent_settings.json")
 # Seeds are master + scenario * 10000 + iteration: beyond this, one scenario
 # would reuse the next one's seeds.
@@ -232,7 +227,8 @@ method_settings <- function() {
   cfg <- memoised("config", CONFIG, function() {
     code <- paste("import json, sys, yaml",
                   "c = yaml.safe_load(open(sys.argv[1]))",
-                  "print(json.dumps({k: [json.dumps(v, sort_keys=True), v.get('script') or 'src/python/run_%s.py' % k] for k, v in c.items()}))",
+                  "files = {'google_mm': 'tbr', 'synthdid': 'sdid'}   # wrappers named differently from their section",
+                  "print(json.dumps({k: [json.dumps(v, sort_keys=True), v.get('script') or 'src/python/run_%s.py' % files.get(k, k)] for k, v in c.items()}))",
                   sep = "\n")
     fromJSON(processx::run(PYTHON, c("-c", code, CONFIG), wd = ROOT)$stdout)[METH$tool]
   })
@@ -393,25 +389,6 @@ results_cached <- function(rf, key, sc, alpha) {
 done_count <- function(counts, sc, tool) {
   v <- counts[[paste(sc, tool)]]
   if (is.null(v)) 0 else v
-}
-
-# First use of a results file: copy the study's own results if they were made
-# with the same settings. They have the lifts 0 and 7.5%.
-study_lines <- function() memoised("study", c(STUDY_RESULTS, STUDY_FINGERPRINTS), function() {
-  lines <- readLines(STUDY_RESULTS)
-  field <- function(f) sub(sprintf('.*"%s": ?"([^"]+)".*', f), "\\1", lines)
-  split(lines, paste(field("scenario"), field("effect_label"), field("tool")))
-})
-seed_from_study <- function(sc, lift, tool, rf) {
-  if (!lift %in% c(0, 7.5) || file.exists(rf)) return(0)
-  if (!file.exists(STUDY_RESULTS) || !file.exists(STUDY_FINGERPRINTS)) return(0)
-  fp <- memoised("study_fp", STUDY_FINGERPRINTS, function() fromJSON(STUDY_FINGERPRINTS))
-  if (!identical(fp$data[[sc]], data_settings()[[sc]]$hash) || !identical(fp$methods[[tool]], method_settings()[[tool]]$hash)) return(0)
-  lines <- study_lines()[[paste(sc, lift_label(lift), tool)]]
-  if (is.null(lines)) return(0)
-  prepare_store(sc, lift, tool)
-  write_atomic(lines, rf)
-  length(lines)
 }
 
 # Re-evaluate: move the results for iterations 1..n into a dated archive next
@@ -579,8 +556,6 @@ server <- function(input, output, session) {
     # Look the folders and hashes up once, not once per file
     dirs <- vapply(SCEN$id, scenario_dir, ""); names_ <- vapply(METH$tool, function(t) basename(results_file("", t)), "")
     x$file <- file.path(dirs[x$scenario], vapply(x$lift, store_name, ""), "results", names_[x$tool])
-    nseed <- sum(mapply(seed_from_study, x$scenario, x$lift, x$tool, x$file))
-    if (nseed > 0) showNotification(sprintf("Reusing %s stored results from the study.", fmt_n(nseed)), duration = 8)
     its <- lapply(x$file, function(f) { i <- finished_iterations(f); i[i <= n_sel()] })
     x$fitted <- lengths(its)
     x$from_grid <- unname(vapply(METH$key, needs_alphas, NA, alpha = a_sel())[x$key])
@@ -1168,27 +1143,74 @@ server <- function(input, output, session) {
   output$wid_table <- renderUI(value_table(shown(), "width", function(z) sprintf("%.1f%%", z),
     "Show the median interval widths, in % of what the treated geos would have had without the lift"))
 
+  # Every number behind the charts, one row per scenario, method and lift
+  results_csv <- function(m, file) {
+    out <- data.frame(scenario = m$scenario, method = m$method, lift_pct = m$lift, alpha = rv$run_alpha, n = m$n,
+                      rejection_rate = m$rejected, rejection_rate_ci95_low = m$rejected_lo, rejection_rate_ci95_high = m$rejected_hi,
+                      coverage = m$coverage, coverage_ci95_low = m$coverage_lo, coverage_ci95_high = m$coverage_hi,
+                      median_width_pct = m$width, open_ended = m$open,
+                      bias_sales_per_day = m$bias, bias_ci95_low = m$bias_lo, bias_ci95_high = m$bias_hi, rmse_sales_per_day = m$rmse, treated_sales_per_day = m$sales)
+    # The same on every row of a method and scenario
+    b <- summaries(); b <- b[match(paste(m$scenario, m$key), paste(b$scenario, b$key)), ]
+    out <- cbind(out, coverage_all_lifts = b$coverage, coverage_all_lifts_ci95_low = b$coverage_lo, coverage_all_lifts_ci95_high = b$coverage_hi,
+                 false_positive_rate = b$fpr, false_positive_rate_ci95_low = b$fpr_lo, false_positive_rate_ci95_high = b$fpr_hi)
+    if (any(m$key %in% CONFORMAL)) {   # empty for the other methods
+      s <- switches(); id <- paste(m$scenario, m$key)
+      at <- s[match(paste(id, m$lift), paste(s$scenario, s$key, s$lift)), ]
+      s <- s[is.na(s$lift), ]; all <- s[match(id, paste(s$scenario, s$key)), ]
+      out <- cbind(out, switched_to_jackknife = at$switched, switched_ci95_low = at$switched_lo, switched_ci95_high = at$switched_hi, switched_n_checked = at$n, switched_all_lifts = all$switched)
+    }
+    write.csv(out[!m$na, ], file, row.names = FALSE)
+  }
   output$dl_csv <- downloadHandler(
     filename = function() sprintf("power_curves_lift_%s_to_%s_alpha_%s.csv", effect_tag(min(rv$run_lifts)), effect_tag(max(rv$run_lifts)), fmt_alpha(rv$run_alpha)),
-    content = function(file) {
-      m <- metrics()
-      out <- data.frame(scenario = m$scenario, method = m$method, lift_pct = m$lift, alpha = rv$run_alpha, n = m$n,
-                        rejection_rate = m$rejected, rejection_rate_ci95_low = m$rejected_lo, rejection_rate_ci95_high = m$rejected_hi,
-                        coverage = m$coverage, coverage_ci95_low = m$coverage_lo, coverage_ci95_high = m$coverage_hi,
-                        median_width_pct = m$width, open_ended = m$open,
-                        bias_sales_per_day = m$bias, bias_ci95_low = m$bias_lo, bias_ci95_high = m$bias_hi, rmse_sales_per_day = m$rmse, treated_sales_per_day = m$sales)
-      # The same on every row of a method and scenario
-      b <- summaries(); b <- b[match(paste(m$scenario, m$key), paste(b$scenario, b$key)), ]
-      out <- cbind(out, coverage_all_lifts = b$coverage, coverage_all_lifts_ci95_low = b$coverage_lo, coverage_all_lifts_ci95_high = b$coverage_hi,
-                   false_positive_rate = b$fpr, false_positive_rate_ci95_low = b$fpr_lo, false_positive_rate_ci95_high = b$fpr_hi)
-      if (any(m$key %in% CONFORMAL)) {   # empty for the other methods
-        s <- switches(); id <- paste(m$scenario, m$key)
-        at <- s[match(paste(id, m$lift), paste(s$scenario, s$key, s$lift)), ]
-        s <- s[is.na(s$lift), ]; all <- s[match(id, paste(s$scenario, s$key)), ]
-        out <- cbind(out, switched_to_jackknife = at$switched, switched_ci95_low = at$switched_lo, switched_ci95_high = at$switched_hi, switched_n_checked = at$n, switched_all_lifts = all$switched)
-      }
-      write.csv(out[!m$na, ], file, row.names = FALSE)
-    })
+    content = function(file) results_csv(metrics(), file))
+
+  # Chart heights in pixels, for n methods in rows (bars, boxes) or as lines
+  scen_rows <- function() ceiling(length(rv$run_scen) / 3)
+  bars_px <- function(n) scen_rows() * (70 + 26 * n) + 20
+  lines_px <- function() 90 + 270 * scen_rows()
+
+  # Save to results folder: the charts as images and the numbers as CSV, for the
+  # methods shown. The names hold the design, so another design gets its own files
+  # and the same one replaces its earlier files.
+  design_tag <- function(keys) {
+    l <- rv$run_lifts; steps <- unique(round(diff(l), 6))
+    paste(c(if (length(steps) == 1) sprintf("lift_%s_to_%s_by_%s", effect_tag(min(l)), effect_tag(max(l)), effect_tag(steps))
+            else paste(c("lift", effect_tag(l)), collapse = "_"),
+            sprintf("n%d_alpha_%s", rv$run_n, fmt_alpha(rv$run_alpha)),
+            if (!setequal(rv$run_scen, SCEN$id)) paste(rv$run_scen, collapse = "-"),
+            if (!setequal(keys, METH$key)) paste(keys, collapse = "-")), collapse = "_")
+  }
+  save_results <- function() {
+    m <- shown(); keys <- METH$key[METH$key %in% m$key]
+    dir.create(RESULTS, recursive = TRUE, showWarnings = FALSE)
+    tag <- design_tag(keys); saved <- character(0)
+    path <- function(name, ext) { f <- sprintf("%s_%s.%s", name, tag, ext); saved <<- c(saved, f); file.path(RESULTS, f) }
+    design <- sprintf("Lifts %s. %s datasets per lift. Alpha %s.", paste(fmt_lift(rv$run_lifts), collapse = ", "), fmt_n(rv$run_n), fmt_alpha(rv$run_alpha))
+    chart <- function(name, plot, px, title, note) ggsave(path(name, "png"),
+      plot + labs(title = title, subtitle = paste0(design, "\n", note)) +
+        theme(plot.title = element_text(face = "bold"), plot.title.position = "plot", plot.subtitle = element_text(colour = "#5B6470", margin = margin(b = 12)), plot.margin = margin(8, 26, 8, 8)),
+      width = 1250 / 84, height = (px + 70) / 84, dpi = 168, bg = "white")
+    bars <- bars_px(length(keys)); limits <- "Black lines: 95% confidence limits."
+    chart("bias", bias_chart(), bars, "Bias of the estimated lift", "Estimated minus true effect per dataset, in sales per day per treated market, all lifts together. The scale differs between scenarios.")
+    if (0 %in% rv$run_lifts) chart("false_positive_rate", fpr_chart(), bars, "False positive rate", paste("Share of datasets without a lift where the method still finds an effect. Dashed line: alpha.", limits))
+    chart("coverage", coverage_chart(), bars, sprintf("Coverage of the %s interval, all lifts together", fmt_level(rv$run_alpha)), paste("Share of intervals that contain the true lift. Dashed line: nominal.", limits))
+    chart("power", power_chart(), lines_px(), "Power by lift", "Share of datasets where the interval excludes zero. Vertical bars: 95% confidence limits.")
+    if (any(keys %in% CONFORMAL)) {
+      s <- shown_switches(); s <- s[is.na(s$lift) & !s$na, ]
+      write.csv(data.frame(scenario = s$scenario, method = s$method, switched_to_jackknife = s$switched, ci95_low = s$switched_lo, ci95_high = s$switched_hi, n_checked = s$n),
+                path("jackknife_switches", "csv"), row.names = FALSE)
+    }
+    results_csv(m, path("results", "csv"))
+    saved
+  }
+  observeEvent(input$save_results, {
+    if (nrow(shown()) == 0) { showNotification("Show at least one method first.", type = "warning"); return() }
+    saved <- tryCatch(withProgress(save_results(), message = "Saving charts and tables"), error = function(e) e)
+    if (inherits(saved, "error")) showNotification(paste("Saving failed:", conditionMessage(saved)), type = "error", duration = NULL)
+    else showNotification(tagList(sprintf("Saved %d files in %s:", length(saved), short_path(RESULTS)), tags$ul(lapply(saved, tags$li))), duration = 12)
+  })
 
   # Totals over the lifts of a column, per method and scenario, where above zero:
   # "block conformal in A4 (12 of 1,200)"
@@ -1201,14 +1223,14 @@ server <- function(input, output, session) {
   results_ui <- function() {
     m <- metrics(); m <- m[!m$na, ]
     m$n[is.na(m$n)] <- 0; m$open[is.na(m$open)] <- 0
-    h <- paste0(90 + 270 * ceiling(length(rv$run_scen) / 3), "px")
-    hb <- paste0(ceiling(length(rv$run_scen) / 3) * (70 + 26 * length(rv$run_meth)) + 20, "px")
+    h <- paste0(lines_px(), "px"); hb <- paste0(bars_px(length(rv$run_meth)), "px")
     na_text <- unlist(lapply(rv$run_meth, function(k) lapply(rv$run_scen, function(s) if (not_applicable(k, s)) sprintf("%s in %s", METH$short[METH$key == k], s))))
     level <- fmt_level(rv$run_alpha); a <- fmt_alpha(rv$run_alpha)
     tagList(
       div(style = "display:flex;justify-content:space-between;align-items:baseline;flex-wrap:wrap",
         h3(sprintf("Results · %s datasets per lift", fmt_n(rv$run_n)), style = "margin-top:0"),
-        downloadButton("dl_csv", "Download results (CSV)")),
+        div(actionButton("save_results", "Save to results folder", icon = icon("floppy-disk"), title = "Saves the charts (PNG) and the numbers (CSV) in the repository's results folder"),
+            downloadButton("dl_csv", "Download results (CSV)"))),
       p(class = "note", sprintf("%s reused from stored results, %s new in %s. All stored in %s.",
                                 fmt_n(rv$start_est$reused), fmt_n(rv$start_est$fits), fmt_dur(rv$finished_in),
                                 short_path(DATA))),

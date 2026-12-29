@@ -1,5 +1,5 @@
 # Frozen dependencies for exact reproduction.
-# Generated from Python 3.12.8 on macOS (ARM64), March 2026.
+# Python 3.12 on macOS (ARM64).
 # Install with: pip install -r requirements.txt
 # Or use: pip install -e . (for loose constraints from pyproject.toml)
 absl-py==2.4.0
@@ -78,7 +78,6 @@ setuptools==82.0.0
 six==1.17.0
 stack-data==0.6.3
 statsmodels==0.14.6
-tabulate==0.10.0
 threadpoolctl==3.6.0
 toolz==1.1.0
 traitlets==5.14.3

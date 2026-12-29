@@ -1,6 +1,6 @@
 #!/usr/bin/env Rscript
-# Install R dependencies for geo-simulation-v2
-# Pinned to commit SHAs used in the simulation for reproducibility.
+# Installs the R packages of the study. geoliftlocal and CausalImpact are pinned
+# to the versions behind the results.
 
 if (!requireNamespace("remotes", quietly = TRUE)) {
   install.packages("remotes", repos = "https://cloud.r-project.org")
@@ -23,8 +23,6 @@ tryCatch(
 )
 
 # CausalImpact 1.4.1 — pinned for reproducibility
-# Note: originally specified as 1.2.4 but that version was archived from CRAN.
-# 1.4.1 is the version installed and used for all results in this study.
 remotes::install_version("CausalImpact", version = "1.4.1",
                          repos = "https://cloud.r-project.org", upgrade = "never")
 
@@ -44,14 +42,7 @@ if (!requireNamespace("jsonlite", quietly = TRUE)) {
 }
 
 # The Shiny app
-for (pkg in c("shiny", "processx")) {
-  if (!requireNamespace(pkg, quietly = TRUE)) {
-    install.packages(pkg, repos = "https://cloud.r-project.org")
-  }
-}
-
-# Additional R packages (plotting and data manipulation)
-for (pkg in c("dplyr", "ggplot2", "ggtext", "patchwork", "labeling")) {
+for (pkg in c("shiny", "processx", "ggplot2")) {
   if (!requireNamespace(pkg, quietly = TRUE)) {
     install.packages(pkg, repos = "https://cloud.r-project.org")
   }

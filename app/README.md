@@ -6,23 +6,21 @@ methods; and see bias, the false positive rate, coverage and power per method an
 scenario. Every run is stored and reused.
 
 It uses the study's own code (`src/R/generate_panels.R`,
-`src/python/run_tools.py`, `config/tools.yaml`) and never writes to `panels/`
-or `results/`.
+`src/python/run_tools.py`, `config/tools.yaml`). It writes to `results/` only
+when you press **Save to results folder**.
 
 ## Start
 
 From the repository root, after the setup in the [main README](../README.md#quick-start):
 
 ```bash
-R_PROFILE_USER=/dev/null Rscript -e 'shiny::runApp("app", launch.browser = TRUE)'
+Rscript -e 'shiny::runApp("app", launch.browser = TRUE)'
 ```
 
 - **R packages:** `environment/install_packages.R` installs all of them. Without
   geoliftlocal the app starts without the four GeoLift methods and says so; the
   other methods work as usual.
-  `R_PROFILE_USER=/dev/null` skips the repository's `.Rprofile`, which expects
-  an renv library. Packages the methods need are also found in an optional
-  `.r-lib/` folder in the root.
+  Packages the methods need are also found in an optional `.r-lib/` folder in the root.
 - **Python:** `.venv/bin/python`, or set `GEOSIM_PYTHON`.
 - **CausalPy on macOS:** if PyTensor fails to compile with
   `ld: library 'd64' not found`, put a wrapper script around `clang++` that
@@ -78,6 +76,9 @@ independent.
   recognises a switch by comparing the interval with the stored jackknife+ result
   of the same dataset at the same alpha. Datasets without one are left out.
 
+**Save to results folder** writes the charts (PNG), the table of switches to jackknife+
+and all the numbers (CSV) to `results/`, for the methods shown. The file names hold the
+design, so another design gets its own files and the same one replaces its earlier files.
 **Download results (CSV)** has one row per scenario, method and lift.
 
 ## Storage and reuse
@@ -100,20 +101,13 @@ data/<scenario>_<hash>/          hash of the scenario's data settings
   (comment lines ignored). The code in `run_tools.py`, and package versions
   other than those listed in `tools.yaml`, are not part of it: use Re-evaluate
   after such a change.
-- **GeoLift methods run on geoliftlocal**, a changed version of causewise 3.0.1
-  on [riabenko/causewise](https://github.com/riabenko/causewise), at commit
-  `4b96e37cdd038b5c8b7be6fe6e4cb9aaed3ad0f9`. Intervals are the
-  same as with causewise, which the app used before, except for the random
-  shuffles of iid conformal. `equivalent_settings.json` therefore points its
-  settings to the earlier hashes: earlier results stay valid, and new ones go
-  into the same files. The `params.json` there still names causewise. After
-  changing geoliftlocal in a way that changes intervals, use Re-evaluate.
-- **Block placebo** rescales each control market to the treated markets'
-  pre-period average before the fit (geoliftlocal's `scale_controls`), and gets
-  its interval from an AR(1) model of the errors on held-out blocks. Until
-  2026-12-28 there were two versions with a simpler interval, with and without
-  rescaling. Their results stay in `geolift_block_placebo_276c1610` and
-  `geolift_block_placebo_scaled_4e941b7f` files, which the app no longer reads.
+- **Equivalent settings.** `equivalent_settings.json` lists settings that were checked
+  to give the same results as others. Their results share one file, whose
+  `params.json` entry names the settings it was started with.
+- **GeoLift methods** run on geoliftlocal, from
+  [riabenko/causewise](https://github.com/riabenko/causewise) at commit
+  `4b96e37cdd038b5c8b7be6fe6e4cb9aaed3ad0f9`. After changing it in a way that
+  changes intervals, use Re-evaluate.
 - **Intervals of single test days** aren't used here and aren't computed
   (`DailyConfidenceIntervals = FALSE`), which makes the fits faster.
 - **Ends of conformal intervals.** GeoLift looks for them within 6 RMS (root
@@ -127,13 +121,11 @@ data/<scenario>_<hash>/          hash of the scenario's data settings
 - **Number of datasets.** Each panel's seed depends only on scenario and
   iteration, so N datasets are always iterations 1 to N. A larger N adds the
   missing ones; a smaller N uses the first ones. The maximum is 9,999.
-- **Study results.** `results/raw/results.jsonl` is reused at the lifts
-  0 and 7.5%, as long as the settings match
-  `study_fingerprints.json`. Update that file only when those results are rerun.
 - **Re-evaluate** moves the chosen results to `archived_<time>_...` files and
   runs them again.
 
-`GEOSIM_DATA` changes the storage folder, `GEOSIM_CONFIG` the tools file.
+`GEOSIM_DATA` changes the storage folder, `GEOSIM_RESULTS` the folder for saved charts
+and tables, `GEOSIM_CONFIG` the tools file.
 
 ## Alpha
 
@@ -144,21 +136,21 @@ interval is stored at; results at the chosen alpha come from:
 - **TBR, synthetic difference-in-differences:** rescaled exactly from the stored interval.
 - **GeoLift methods, CausalImpact, CausalPy:** each fit also stores its interval at all of these alphas.
   `src/R/with_alpha_grid.R` does this for the R methods, from values they
-  compute anyway. Results stored without it, such as the study's own, need one
+  compute anyway. Results stored without it need one
   more run the first time another alpha is chosen. Block conformal has no limits
   at all for alpha up to 1 / number of days (0.02 in A4, 0.005 elsewhere): its
   p-value can't be smaller.
 
 Not available: synthetic difference-in-differences in A8 and A9. Its placebo standard error
 needs more control than test markets, and with the jackknife one 29% of A8 datasets
-gave a false positive at alpha 0.1 (tested on 500 datasets on 2026-12-28).
+gave a false positive at alpha 0.1 (tested on 500 datasets).
 
 ## Test
 
 ```bash
-R_PROFILE_USER=/dev/null Rscript app/test_app.R 3 4 ci,tbr   # a few minutes
-R_PROFILE_USER=/dev/null Rscript app/test_app.R 4 4          # all methods, slow
+Rscript app/test_app.R 3 4 ci,tbr   # a few minutes
+Rscript app/test_app.R 4 4          # all methods, slow
 ```
 
-Arguments: datasets per lift, workers, methods (`bc`, `iid`, `jk`, `bp`,
-`bps`, `ci`, `cpy`, `tbr`, `sdid`). It uses its own data folder, `data/app_test*`.
+Arguments: datasets per lift, workers, methods (`bc`, `iid`, `jk`, `bpa`,
+`ci`, `cpy`, `tbr`, `sdid`). It uses its own data folder, `data/app_test*`.

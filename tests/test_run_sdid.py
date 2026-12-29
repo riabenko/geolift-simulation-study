@@ -4,7 +4,7 @@ import pandas as pd
 import pytest
 
 pytest.importorskip("diff_diff")
-from src.python.run_synthdid import run_synthdid  # noqa: E402
+from src.python.run_sdid import run_synthdid  # noqa: E402
 
 
 def panel(n_geos=8, days=40, effect=0.0):

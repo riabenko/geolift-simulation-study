@@ -66,7 +66,7 @@ from src.python.data_converters import (
 GEOLIFT_VARIANTS = ["geolift_jackknife", "geolift_iid"]
 
 # Other synthetic-control tools, which take the long panel. synthdid runs in
-# Python (run_synthdid.py). The others are R wrapper scripts with a section in
+# Python (run_sdid.py). The others are R wrapper scripts with a section in
 # config/tools.yaml (script, alpha, r_lib, extra_args): geolift_block_placebo_ar
 # is GeoLift's ASCM fit on rescaled controls with a block placebo interval.
 SC_TOOLS = ["synthdid", "geolift_block_placebo_ar"]
@@ -357,7 +357,7 @@ def _one_thread_per_worker():
 
 def _fit_synthdid(kwargs):
     """One synthdid fit, in a worker process or in this one."""
-    from src.python.run_synthdid import run_synthdid
+    from src.python.run_sdid import run_synthdid
     return run_synthdid(**kwargs)
 
 
@@ -714,7 +714,7 @@ def run_panel(
     # Google MM is instant — run synchronously
     mm_result = None
     if need_mm:
-        from src.python.run_google_mm import run_google_mm
+        from src.python.run_tbr import run_google_mm
         mm_result = run_google_mm(mm_df=mm_df, config=mm_config)
 
     # ── Write results (flush per tool for crash safety) ────────

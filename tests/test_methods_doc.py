@@ -12,7 +12,7 @@ SECTIONS = {s.split("\n", 1)[0]: s for s in DOC.split("\n## ")[1:]}
 
 def test_geoliftlocal_version_and_commit():
     commit = re.search(r'GEOLIFTLOCAL_COMMIT <- "(\w{40})"', (ROOT / "environment/install_packages.R").read_text())[1]
-    for name in ("METHODS.md", "README.md", "app/README.md", "VERSIONS.md"):
+    for name in ("METHODS.md", "README.md", "app/README.md"):
         assert re.findall(r"\b[0-9a-f]{40}\b", (ROOT / name).read_text(encoding="utf-8")) == [commit], name
     tools = [c for t, c in CONFIG.items() if t.startswith("geolift")]
     assert len(tools) == 4
@@ -52,6 +52,16 @@ def test_tbr_and_synthetic_did():
     assert f"commit `{c['commit']}`" in text and f"| Tails | {c['tails']} |" in text
     assert ("Not used" in text) == (not c["use_cooldown"])
     assert f"diff-diff {CONFIG['synthdid']['version']}," in SECTIONS["Synthetic difference-in-differences"]
+
+
+def test_python_versions():
+    pins = dict(re.findall(r"^(\S+?)==(\S+)", (ROOT / "requirements.txt").read_text(), re.M))
+    text = SECTIONS["Software versions"]
+    assert f"| NumPy and pandas | {pins['numpy']} and {pins['pandas']} |" in text
+    assert f"| Python | {'.'.join((ROOT / '.python-version').read_text().split('.')[:2])} |" in text
+    deps = CONFIG["causalpy"]["dependencies"]
+    assert pins["CausalPy"] == CONFIG["causalpy"]["version"] and pins["diff-diff"] == CONFIG["synthdid"]["version"]
+    assert pins["pymc"] == deps["pymc"] and pins["arviz"] == deps["arviz"]
 
 
 def test_days_blocks_and_refits():

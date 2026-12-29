@@ -534,8 +534,8 @@ for (sc_id in run_ids) {
 cat(sprintf("Done. Total panels generated: %d\n", total_panels))
 
 # ── Diagnostic Plot ─────────────────────────────────────────────────
-# Grid (2 rows) showing one iteration per scenario (null condition),
-# replicating the style of figures/scenario_timeseries.png.
+# Grid showing one iteration per scenario (null condition), saved as
+# figures/scenario_timeseries.png. The app skips it.
 # Gives Michael a quick visual sanity check on the generated data.
 
 if (nzchar(only_scenarios) || !"null" %in% effect_labels) {

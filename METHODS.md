@@ -123,3 +123,17 @@ For the interval, each control market is treated once as if it were the test mar
 | Standard error, 5 test markets (A7) | The package's own placebo method: 200 random groups of 5 control markets, random seed 1 |
 | Weight penalties | Package defaults, computed from the data as in the original paper |
 | Not available | In A8 and A9: placebo effects need more control markets than test markets. The jackknife standard error was tested in A8 instead, but gave 29% false positives at alpha 0.1, so it isn't used |
+
+## Software versions
+
+The results come from these versions, on macOS with an Apple chip. The packages that each method runs on are listed with it.
+
+| Software | Version |
+|---|---|
+| Python | 3.12 |
+| NumPy and pandas | 2.3.5 and 3.0.1 |
+| R | 4.6.1 |
+| BoomSpikeSlab (the prior in CausalImpact's regression) | 1.2.7 |
+| zoo (time series for CausalImpact) | 1.9-1 |
+
+`requirements.txt` pins every Python package. `environment/install_packages.R` pins geoliftlocal and CausalImpact, and prints the versions of the R packages that CausalImpact uses.

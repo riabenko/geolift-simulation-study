@@ -1,14 +1,10 @@
 """R sessions that stay open for many wrapper calls."""
-import os
 import shutil
 import subprocess
 
 import pytest
 
 from src.python.run_tools import RWorkers
-
-# As the app does: the repository's .Rprofile expects renv, which isn't used here
-os.environ.setdefault("R_PROFILE_USER", os.devnull)
 
 pytestmark = pytest.mark.skipif(shutil.which("Rscript") is None, reason="needs R")
 

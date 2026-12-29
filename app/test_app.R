@@ -1,11 +1,11 @@
 # End-to-end test of app/app.R with shiny::testServer.
 # Run from the study root:  Rscript app/test_app.R [n_datasets] [workers] [methods]
 # methods is an optional subset such as ci,tbr,sdid. Subsets use separate data
-# folders, so they can run at the same time; the checks of the study results,
+# folders, so they can run at the same time; the checks of the settings,
 # re-evaluation and settings (steps 4-7) need ci and tbr.
 # Runs the lifts 0 and 6.5% with 2 datasets each first, then raises to n_datasets (default 4).
 # Uses its own data folder (data/app_test_*) and copy of tools.yaml, so stored
-# runs and the study's files are untouched.
+# runs and the results folder are untouched.
 suppressPackageStartupMessages(library(shiny))
 args <- commandArgs(trailingOnly = TRUE)
 N1 <- 2
@@ -14,7 +14,7 @@ W <- if (length(args) >= 2) as.integer(args[2]) else 4
 ALL <- c("bc", "iid", "jk", "bpa", "ci", "cpy", "tbr", "sdid")
 all_meth <- if (length(args) >= 3) strsplit(args[3], ",")[[1]] else ALL
 stopifnot(all(all_meth %in% ALL))
-cheap <- all(c("ci", "tbr") %in% all_meth) && requireNamespace("geoliftlocal", quietly = TRUE)   # the study-result counts include the GeoLift methods
+cheap <- all(c("ci", "tbr") %in% all_meth) && requireNamespace("geoliftlocal", quietly = TRUE)   # these checks include the GeoLift methods
 DATA <- file.path(normalizePath("."), "data", paste(c("app_test", if (length(all_meth) < length(ALL)) all_meth), collapse = "_"))
 unlink(DATA, recursive = TRUE)
 CFG <- tempfile(fileext = ".yaml"); invisible(file.copy("config/tools.yaml", CFG))
@@ -26,7 +26,7 @@ rows <- function(f) jsonlite::stream_in(textConnection(readLines(f)), verbose = 
 
 if (cheap) testServer(shinyAppDir("app"), {
   session$setInputs(scen = c("A1", "A2", "A3", "A4", "A8"), meth = ALL, lift_from = 0, lift_to = 7.5, lift_step = 7.5, lift_extra = "", n_iter = 1000, workers = 9, alpha = 0.05)
-  cat("\n== Study results ==\n")
+  cat("\n== Design and settings ==\n")
   app <- parent.env(environment(start_evaluation))
   check(identical(vapply(app$data_settings()[c(1:6, 8)], `[[`, "", "hash"), c(A1 = "f3c92e19", A2 = "80289d56", A3 = "c5624a52", A4 = "7782a2a2", A5 = "39545a0e", A6 = "47a20a30", A8 = "e6ee16dd")), "A1–A6 and A8 keep their data folders, so stored runs are found")
   check(identical(vapply(app$method_settings()[1:3], `[[`, "", "hash"), c(geolift = "03aaadd2", geolift_iid = "9e044f1a", geolift_jackknife = "aa388876")), "GeoLift methods on geoliftlocal use the results stored with causewise")
@@ -36,21 +36,13 @@ if (cheap) testServer(shinyAppDir("app"), {
   html <- as.character(app$method_details_ui())
   check(all(vapply(app$METH$label, function(x) grepl(paste0("<summary>", x, "</summary>"), html, fixed = TRUE), NA)) && length(html) == 1 && !grepl("c(\"", html, fixed = TRUE), "the Details pop-up describes every method")
   e <- estimate()
-  cat(sprintf("  study setting: %s new fits, %s reused, ≈ %.1f h\n", e$fits, e$reused, e$wall / 3600))
-  check(e$reused == 16000, "16,000 study results reused at 7.5% / 1,000 datasets (2 tools, A1–A4; not CausalPy and CausalImpact, whose settings changed)")
-  check(e$fits == 62000, "62,000 fits left: A8, CausalPy, CausalImpact, the GeoLift variants and synthdid")
-  session$setInputs(lift_to = 10, lift_step = 10)
-  check(estimate()$reused == 8000, "at another lift the 8,000 null results are still reused")
-  session$setInputs(lift_to = 7.5, lift_step = 7.5, alpha = 0.1)
-  check(estimate()$reused == 8000 && estimate()$fits == 70000, "at alpha 0.1 the 8,000 TBR results are rescaled; the other study results need one more fit")
-  session$setInputs(alpha = 0.05, n_iter = 100)
-  check(estimate()$reused == 1600, "a smaller N counts only its own iterations")
-  session$setInputs(lift_to = 5, lift_step = 1)
-  check(identical(lifts(), c(0, 1, 2, 3, 4, 5)) && estimate()$reused == 800 && estimate()$fits == 6 * 100 * 39 - 800, "the range 0 to 5% reuses the study's results at 0")
+  check(e$reused == 0 && e$fits == 2 * 1000 * 39, "nothing stored: every fit is new (39 = 8 methods x 5 scenarios, without synthdid in A8)")
+  session$setInputs(n_iter = 100, lift_to = 5, lift_step = 1)
+  check(identical(lifts(), c(0, 1, 2, 3, 4, 5)) && estimate()$fits == 6 * 100 * 39, "the range 0 to 5% by 1%")
   session$setInputs(lift_extra = "7.5, 10%")
-  check(identical(lifts(), c(0, 1, 2, 3, 4, 5, 7.5, 10)) && estimate()$reused == 1600, "other lifts are added to the range, and 7.5 finds its results")
+  check(identical(lifts(), c(0, 1, 2, 3, 4, 5, 7.5, 10)), "other lifts are added to the range")
   session$setInputs(lift_to = 7.5, lift_step = 2.5, lift_extra = "")
-  check(identical(vapply(lifts(), app$store_name, ""), c("null", "lift_2.5", "lift_5", "lift_7.5")) && estimate()$reused == 1600, "the default range, 0 to 7.5% by 2.5%, uses the folders null and lift_7.5")
+  check(identical(vapply(lifts(), app$store_name, ""), c("null", "lift_2.5", "lift_5", "lift_7.5")), "the default range, 0 to 7.5% by 2.5%, has clean folder names")
   html <- as.character(app$ui); shows <- function(id, v) grepl(sprintf('id="%s"[^>]*value="%s"', id, v), html)
   check(shows("lift_from", 0) && shows("lift_to", 7.5) && shows("lift_step", 2.5) && shows("n_iter", 200) && shows("alpha", 0.1), "and it is what the app starts with")
   session$setInputs(lift_to = 0.3, lift_step = 0.1, lift_extra = "0.3 0.1")
@@ -62,7 +54,7 @@ if (cheap) testServer(shinyAppDir("app"), {
   check(identical(lifts(), 3), "From = To gives a single lift")
 })
 unlink(DATA, recursive = TRUE)
-Sys.setenv(GEOSIM_STUDY_RESULTS = "none")   # from here on start from nothing
+SAVED <- tempfile("results"); Sys.setenv(GEOSIM_RESULTS = SAVED)
 
 testServer(shinyAppDir("app"), {
   app <- parent.env(environment(start_evaluation))   # top level of app.R
@@ -222,6 +214,11 @@ testServer(shinyAppDir("app"), {
   session$setInputs(ex_sc = "A1", ex_lift = "6.5"); check(is.list(output$example_plot), "the example panel is drawn at the chosen lift")
   session$setInputs(show_meth = all_meth[1]); check(all(shown()$key == all_meth[1]) && nrow(metrics()) == nrow(m), "methods can be hidden in the charts")
   session$setInputs(show_meth = all_meth)
+  session$setInputs(save_results = 1)
+  sv <- list.files(SAVED); kinds <- c("bias", "coverage", "false_positive_rate", if (any(all_meth %in% app$CONFORMAL)) "jackknife_switches", "power", "results")
+  check(identical(sub("_lift_.*", "", sv), kinds) && all(grepl(sprintf("_lift_0_to_6.5_by_6.5_n%d_alpha_0.05_A1-A4-A5-A6-A7-A9", N2), sv)) && all(file.size(file.path(SAVED, sv)) > 100), "Save to results folder writes every chart and table, named after the design")
+  check(isTRUE(all.equal(read.csv(grep("results_lift", list.files(SAVED, full.names = TRUE), value = TRUE)), read.csv(output$dl_csv))), "and the same numbers as the download")
+  session$setInputs(save_results = 2); check(identical(list.files(SAVED), sv), "saving the same design again replaces its files")
 
   cat("\n== 3. Back to N =", N1, "==\n")
   md5 <- tools::md5sum(files())
@@ -273,7 +270,7 @@ testServer(shinyAppDir("app"), {
     press("evaluate"); press("eval_continue", reuse_results = "reuse")
     wait_until(finished, "alpha 0.1 again", max_s = 30)
   }
-  # Results without an alphas file, like the ones imported from the study
+  # Results without an alphas file, as stored by an interrupted run
   kept <- lapply(app$alphas_file(gfiles), readLines); md5 <- tools::md5sum(files())
   unlink(app$alphas_file(gfiles)); session$setInputs(alpha = 0.05); session$setInputs(alpha = 0.1); rv$results_tick <- rv$results_tick + 1; session$flushReact()
   e <- estimate()

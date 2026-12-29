@@ -1,4 +1,4 @@
-# Tool configurations for geo-simulation-v2
+# Tool configurations for the simulation study
 # Equalized comparison protocol: all tools at 95% confidence, defaults elsewhere
 
 causalpy:
